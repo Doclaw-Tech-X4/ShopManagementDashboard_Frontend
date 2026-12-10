@@ -1,0 +1,84 @@
+import { Search } from 'lucide-react';
+
+export default function ProductCatalog({
+    products,
+    categories,
+    search,
+    onSearchChange,
+    selectedCategory,
+    onSelectCategory,
+    onAddToCart,
+    currency,
+}) {
+    const filteredProducts = products.filter((p) => {
+        const matchesSearch =
+            p.name.toLowerCase().includes(search.toLowerCase()) ||
+            p.sku.toLowerCase().includes(search.toLowerCase());
+        const matchesCat = selectedCategory === 'All' || p.category === selectedCategory;
+        return matchesSearch && matchesCat;
+    });
+
+    return (
+        <section className="catalog-section">
+            <div className="top-bar glass-panel">
+                <div className="search-box">
+                    <Search size={18} color="var(--text-muted)" />
+                    <input
+                        type="text"
+                        placeholder="Search product name or SKU..."
+                        value={search}
+                        onChange={(e) => onSearchChange(e.target.value)}
+                    />
+                </div>
+            </div>
+
+            <div className="category-pills">
+                {categories.map((cat) => (
+                    <button
+                        key={cat}
+                        className={`pill ${selectedCategory === cat ? 'active' : ''}`}
+                        onClick={() => onSelectCategory(cat)}
+                    >
+                        {cat}
+                    </button>
+                ))}
+            </div>
+
+            <div className="product-grid">
+                {filteredProducts.map((product) => {
+                    const outOfStock = product.stock === 0;
+                    return (
+                        <div
+                            key={product.id}
+                            className="product-card glass-panel"
+                            onClick={() => onAddToCart(product)}
+                            style={{
+                                opacity: outOfStock ? 0.5 : 1,
+                                cursor: outOfStock ? 'not-allowed' : 'pointer',
+                            }}
+                        >
+                            <div>
+                                <span className="product-tag">{product.category}</span>
+                                <h4 className="product-title">{product.name}</h4>
+                            </div>
+                            <div className="product-meta">
+                                <span className="product-price">
+                                    {currency} {product.price.toLocaleString()}
+                                </span>
+                                <span
+                                    className="stock-badge"
+                                    style={{
+                                        color: product.stock <= product.minStock ? 'var(--danger)' : 'var(--text-muted)',
+                                        fontWeight: product.stock <= product.minStock ? 700 : 400,
+                                    }}
+                                >
+                                    {outOfStock ? 'Out of stock' : `${product.stock} left`}
+                                </span>
+                            </div>
+                        </div>
+                    );
+                })}
+            </div>
+        </section>
+    );
+}
