@@ -1,7 +1,43 @@
-import { X, Printer } from 'lucide-react';
+import { X, Printer, Download } from 'lucide-react';
 
 export default function ReceiptModal({ receipt, shopSettings, onClose }) {
     if (!receipt) return null;
+
+    const getLineAmount = (item) =>
+        typeof item.lineTotal === 'number' ? item.lineTotal : item.price * item.qty;
+
+    const handleDownloadReceipt = () => {
+        const lines = [
+            shopSettings.shopName.toUpperCase(),
+            `${shopSettings.location} • PIN: ${shopSettings.kraPin}`,
+            `Receipt: ${receipt.receiptNo} | Date: ${receipt.date}`,
+            `Customer: ${receipt.customerName || 'Walk-in Customer'}`,
+            '----------------------------------------',
+            ...receipt.items.map(
+                (item) =>
+                    `${item.qty}x ${item.name} — ${shopSettings.currency} ${getLineAmount(item).toLocaleString()}`
+            ),
+            '----------------------------------------',
+            `Subtotal: ${shopSettings.currency} ${receipt.subtotal.toLocaleString()}`,
+            ...(receipt.discountAmount > 0
+                ? [`Discount: -${shopSettings.currency} ${receipt.discountAmount.toLocaleString()}`]
+                : []),
+            `VAT (${shopSettings.vatRate}%): ${shopSettings.currency} ${receipt.tax.toLocaleString()}`,
+            `TOTAL PAID: ${shopSettings.currency} ${receipt.total.toLocaleString()}`,
+            `Payment Mode: ${receipt.paymentMethod}`,
+            ...(receipt.status === 'Refunded' ? ['STATUS: REFUNDED'] : []),
+            '----------------------------------------',
+            shopSettings.receiptFooter,
+        ];
+
+        const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${receipt.receiptNo}.txt`;
+        link.click();
+        URL.revokeObjectURL(url);
+    };
 
     return (
         <div className="modal-backdrop">
@@ -25,6 +61,11 @@ export default function ReceiptModal({ receipt, shopSettings, onClose }) {
                         {receipt.customerName && (
                             <div style={{ fontSize: '0.72rem' }}>Customer: {receipt.customerName}</div>
                         )}
+                        {receipt.status === 'Refunded' && (
+                            <div style={{ fontSize: '0.78rem', fontWeight: 'bold', marginTop: '4px' }}>
+                                STATUS: REFUNDED
+                            </div>
+                        )}
                     </div>
 
                     <div className="receipt-divider" />
@@ -34,7 +75,7 @@ export default function ReceiptModal({ receipt, shopSettings, onClose }) {
                             <span>
                                 {item.qty}x {item.name}
                             </span>
-                            <span>{(item.price * item.qty).toLocaleString()}</span>
+                            <span>{getLineAmount(item).toLocaleString()}</span>
                         </div>
                     ))}
 
@@ -80,16 +121,29 @@ export default function ReceiptModal({ receipt, shopSettings, onClose }) {
                     </div>
                 </div>
 
-                <div className="modal-footer-btns">
+                <div className="modal-footer-btns" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
                     <button
+                        type="button"
                         className="icon-pill-btn"
                         style={{ justifyContent: 'center', padding: '12px' }}
                         onClick={() => window.print()}
                     >
                         <Printer size={16} />
-                        <span>Print Receipt</span>
+                        <span>Print</span>
                     </button>
+
                     <button
+                        type="button"
+                        className="icon-pill-btn"
+                        style={{ justifyContent: 'center', padding: '12px' }}
+                        onClick={handleDownloadReceipt}
+                    >
+                        <Download size={16} />
+                        <span>Save .TXT</span>
+                    </button>
+
+                    <button
+                        type="button"
                         className="checkout-btn"
                         style={{ padding: '12px', fontSize: '0.9rem' }}
                         onClick={onClose}

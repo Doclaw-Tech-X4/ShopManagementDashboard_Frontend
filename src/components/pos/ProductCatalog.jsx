@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import { Search, ScanBarcode } from 'lucide-react';
 
 export default function ProductCatalog({
     products,
@@ -8,6 +8,7 @@ export default function ProductCatalog({
     selectedCategory,
     onSelectCategory,
     onAddToCart,
+    onOpenScanner,
     currency,
 }) {
     const filteredProducts = products.filter((p) => {
@@ -30,6 +31,23 @@ export default function ProductCatalog({
                         onChange={(e) => onSearchChange(e.target.value)}
                     />
                 </div>
+                <button
+                    type="button"
+                    className="checkout-btn"
+                    style={{
+                        width: 'auto',
+                        padding: '10px 16px',
+                        fontSize: '0.86rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        whiteSpace: 'nowrap',
+                    }}
+                    onClick={onOpenScanner}
+                >
+                    <ScanBarcode size={17} />
+                    <span>Scan to Sell</span>
+                </button>
             </div>
 
             <div className="category-pills">

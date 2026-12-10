@@ -1,6 +1,25 @@
 import { useState } from 'react';
 import { PauseCircle, Clock, Trash2 } from 'lucide-react';
 
+export function calculateCartTotals(cart, discountPercent, vatRate) {
+    const lineItems = cart.map((item) => {
+        const qty = Number(item.qty) || 0;
+        const rawLineTotal = item.price * qty;
+        const itemDiscPct = Number(item.itemDiscountPct) || 0;
+        const itemDiscAmt = Math.round(rawLineTotal * (itemDiscPct / 100));
+        const lineTotal = Math.max(0, rawLineTotal - itemDiscAmt);
+        return { ...item, qty, rawLineTotal, itemDiscAmt, lineTotal };
+    });
+
+    const rawSubtotal = lineItems.reduce((sum, i) => sum + i.lineTotal, 0);
+    const cartDiscountAmount = Math.round(rawSubtotal * (Number(discountPercent) / 100));
+    const subtotal = Math.max(0, rawSubtotal - cartDiscountAmount);
+    const tax = Math.round(subtotal * (Number(vatRate) / 100));
+    const total = subtotal + tax;
+
+    return { lineItems, rawSubtotal, cartDiscountAmount, subtotal, tax, total };
+}
+
 export default function CartPanel({
     cart,
     customers,
@@ -12,6 +31,8 @@ export default function CartPanel({
     onHoldOrder,
     onResumeOrder,
     onUpdateQty,
+    onSetExactQty,
+    onUpdateItemDiscount,
     onClearCart,
     paymentMethod,
     onSelectPaymentMethod,
@@ -21,11 +42,11 @@ export default function CartPanel({
 }) {
     const [showHeld, setShowHeld] = useState(false);
 
-    const rawSubtotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
-    const discountAmount = Math.round(rawSubtotal * (discountPercent / 100));
-    const subtotal = rawSubtotal - discountAmount;
-    const tax = Math.round(subtotal * (Number(vatRate) / 100));
-    const total = subtotal + tax;
+    const { lineItems, rawSubtotal, cartDiscountAmount, subtotal, tax, total } = calculateCartTotals(
+        cart,
+        discountPercent,
+        vatRate
+    );
 
     return (
         <aside className="cart-panel glass-panel">
@@ -142,30 +163,74 @@ export default function CartPanel({
             )}
 
             <div className="cart-items">
-                {cart.length === 0 ? (
+                {lineItems.length === 0 ? (
                     <p style={{ textAlign: 'center', color: 'var(--text-muted)', marginTop: '40px' }}>
                         Tap a product to start an order
                     </p>
                 ) : (
-                    cart.map((item) => (
-                        <div key={item.id} className="cart-item">
-                            <div>
-                                <p style={{ fontWeight: 600, fontSize: '0.9rem' }}>{item.name}</p>
-                                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                                    {currency} {(item.price * item.qty).toLocaleString()}
-                                </p>
+                    lineItems.map((item) => {
+                        const unit = item.unit || 'pcs';
+                        const step = item.allowDecimal || ['kg', 'g', 'l'].includes(unit.toLowerCase()) ? 0.25 : 1;
+                        return (
+                            <div key={item.id} className="cart-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '8px' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <div>
+                                        <p style={{ fontWeight: 600, fontSize: '0.9rem' }}>
+                                            {item.name} <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>({unit})</span>
+                                        </p>
+                                        <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                                            {currency} {item.lineTotal.toLocaleString()}
+                                        </p>
+                                    </div>
+                                    <div className="qty-controls">
+                                        <button className="qty-btn" onClick={() => onUpdateQty(item.id, -step)}>
+                                            -
+                                        </button>
+                                        <input
+                                            type="number"
+                                            step={step}
+                                            min={0}
+                                            value={item.qty}
+                                            onChange={(e) => onSetExactQty(item.id, parseFloat(e.target.value) || 0)}
+                                            style={{
+                                                width: '54px',
+                                                textAlign: 'center',
+                                                fontWeight: 700,
+                                                fontSize: '0.85rem',
+                                                padding: '3px',
+                                                borderRadius: '6px',
+                                                border: '1px solid #cbd5e1',
+                                                background: '#fff',
+                                            }}
+                                        />
+                                        <button className="qty-btn" onClick={() => onUpdateQty(item.id, step)}>
+                                            +
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem' }}>
+                                    <span style={{ color: 'var(--text-muted)' }}>Item Discount:</span>
+                                    <select
+                                        value={item.itemDiscountPct || 0}
+                                        onChange={(e) => onUpdateItemDiscount(item.id, Number(e.target.value))}
+                                        style={{
+                                            padding: '2px 6px',
+                                            borderRadius: '6px',
+                                            border: '1px solid #cbd5e1',
+                                            background: 'rgba(255,255,255,0.9)',
+                                            fontSize: '0.75rem',
+                                        }}
+                                    >
+                                        <option value={0}>0%</option>
+                                        <option value={5}>5%</option>
+                                        <option value={10}>10%</option>
+                                        <option value={20}>20%</option>
+                                    </select>
+                                </div>
                             </div>
-                            <div className="qty-controls">
-                                <button className="qty-btn" onClick={() => onUpdateQty(item.id, -1)}>
-                                    -
-                                </button>
-                                <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>{item.qty}</span>
-                                <button className="qty-btn" onClick={() => onUpdateQty(item.id, 1)}>
-                                    +
-                                </button>
-                            </div>
-                        </div>
-                    ))
+                        );
+                    })
                 )}
             </div>
 
@@ -176,11 +241,11 @@ export default function CartPanel({
                         {currency} {rawSubtotal.toLocaleString()}
                     </span>
                 </div>
-                {discountAmount > 0 && (
+                {cartDiscountAmount > 0 && (
                     <div className="summary-row" style={{ color: 'var(--success)', fontWeight: 600 }}>
-                        <span>Discount ({discountPercent}%)</span>
+                        <span>Cart Discount ({discountPercent}%)</span>
                         <span>
-                            -{currency} {discountAmount.toLocaleString()}
+                            -{currency} {cartDiscountAmount.toLocaleString()}
                         </span>
                     </div>
                 )}
@@ -211,7 +276,15 @@ export default function CartPanel({
 
                 <button
                     className="checkout-btn"
-                    onClick={() => onCheckout({ rawSubtotal, discountAmount, subtotal, tax, total })}
+                    onClick={() =>
+                        onCheckout({
+                            lineItems,
+                            discountAmount: cartDiscountAmount,
+                            subtotal,
+                            tax,
+                            total,
+                        })
+                    }
                 >
                     Charge {currency} {total.toLocaleString()}
                 </button>

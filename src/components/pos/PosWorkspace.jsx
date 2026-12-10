@@ -16,6 +16,7 @@ export default function PosWorkspace({
     onClearCart,
     onHoldOrder,
     onResumeOrder,
+    onOpenScanner,
     paymentMethod,
     onSelectPaymentMethod,
     onCheckout,
@@ -36,6 +37,7 @@ export default function PosWorkspace({
                 selectedCategory={selectedCategory}
                 onSelectCategory={setSelectedCategory}
                 onAddToCart={onAddToCart}
+                onOpenScanner={onOpenScanner}
                 currency={shopSettings.currency}
             />
 
