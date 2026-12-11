@@ -1,154 +1,167 @@
-import { X, Printer, Download } from 'lucide-react';
+import { useState } from 'react';
+import { Download, Printer, X } from 'lucide-react';
+import { downloadReceiptFile, printReceipt } from '../../utils/receiptPrint';
 
-export default function ReceiptModal({ receipt, shopSettings, onClose }) {
+export default function ReceiptModal({ receipt, shopSettings = {}, onClose }) {
+    const [paperSize, setPaperSize] = useState('80mm'); // '80mm' | '58mm'
+
     if (!receipt) return null;
 
-    const getLineAmount = (item) =>
-        typeof item.lineTotal === 'number' ? item.lineTotal : item.price * item.qty;
-
-    const handleDownloadReceipt = () => {
-        const lines = [
-            shopSettings.shopName.toUpperCase(),
-            `${shopSettings.location} • PIN: ${shopSettings.kraPin}`,
-            `Receipt: ${receipt.receiptNo} | Date: ${receipt.date}`,
-            `Customer: ${receipt.customerName || 'Walk-in Customer'}`,
-            '----------------------------------------',
-            ...receipt.items.map(
-                (item) =>
-                    `${item.qty}x ${item.name} — ${shopSettings.currency} ${getLineAmount(item).toLocaleString()}`
-            ),
-            '----------------------------------------',
-            `Subtotal: ${shopSettings.currency} ${receipt.subtotal.toLocaleString()}`,
-            ...(receipt.discountAmount > 0
-                ? [`Discount: -${shopSettings.currency} ${receipt.discountAmount.toLocaleString()}`]
-                : []),
-            `VAT (${shopSettings.vatRate}%): ${shopSettings.currency} ${receipt.tax.toLocaleString()}`,
-            `TOTAL PAID: ${shopSettings.currency} ${receipt.total.toLocaleString()}`,
-            `Payment Mode: ${receipt.paymentMethod}`,
-            ...(receipt.status === 'Refunded' ? ['STATUS: REFUNDED'] : []),
-            '----------------------------------------',
-            shopSettings.receiptFooter,
-        ];
-
-        const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `${receipt.receiptNo}.txt`;
-        link.click();
-        URL.revokeObjectURL(url);
-    };
+    const currency = shopSettings.currency || 'KES';
+    const items = Array.isArray(receipt.items) ? receipt.items : [];
 
     return (
-        <div className="modal-backdrop">
-            <div className="modal-card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <h3 style={{ fontSize: '1.05rem' }}>Receipt Preview</h3>
-                    <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
-                        <X size={18} />
+        <div className="modal-backdrop" onClick={onClose}>
+            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+                <div className="scanner-header">
+                    <div>
+                        <h3 style={{ fontSize: '1.1rem', fontWeight: 800 }}>Receipt Preview</h3>
+                        <p className="stock-badge">Thermal small-paper format ready to print</p>
+                    </div>
+                    <button type="button" className="qty-btn" onClick={onClose} aria-label="Close receipt">
+                        <X size={16} />
                     </button>
                 </div>
 
-                <div id="printable-receipt" className="receipt-paper">
-                    <div className="receipt-center">
-                        <strong>{shopSettings.shopName.toUpperCase()}</strong>
-                        <div style={{ fontSize: '0.75rem' }}>
-                            {shopSettings.location} • PIN: {shopSettings.kraPin}
+                <div className="receipt-toolbar">
+                    <span className="stock-badge" style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                        Paper Width
+                    </span>
+                    <div className="receipt-size-switch">
+                        <button
+                            type="button"
+                            className={`receipt-size-btn ${paperSize === '80mm' ? 'active' : ''}`}
+                            onClick={() => setPaperSize('80mm')}
+                        >
+                            80mm Roll
+                        </button>
+                        <button
+                            type="button"
+                            className={`receipt-size-btn ${paperSize === '58mm' ? 'active' : ''}`}
+                            onClick={() => setPaperSize('58mm')}
+                        >
+                            58mm Roll
+                        </button>
+                    </div>
+                </div>
+
+                <div className="receipt-preview-stage">
+                    <div
+                        id="printable-receipt"
+                        className={`receipt-paper ${paperSize === '58mm' ? 'paper-58mm' : ''}`}
+                    >
+                        <div className="receipt-center">
+                            <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>
+                                {shopSettings.shopName || 'DukaGlass POS'}
+                            </div>
+                            {shopSettings.location && <div>{shopSettings.location}</div>}
+                            {shopSettings.kraPin && <div>PIN: {shopSettings.kraPin}</div>}
                         </div>
-                        <div style={{ fontSize: '0.72rem', marginTop: '4px' }}>
-                            {receipt.receiptNo} | {receipt.date}
+
+                        <div className="receipt-divider" />
+
+                        <div className="receipt-row">
+                            <span>Receipt:</span>
+                            <strong>{receipt.receiptNo}</strong>
                         </div>
-                        {receipt.customerName && (
-                            <div style={{ fontSize: '0.72rem' }}>Customer: {receipt.customerName}</div>
-                        )}
-                        {receipt.status === 'Refunded' && (
-                            <div style={{ fontSize: '0.78rem', fontWeight: 'bold', marginTop: '4px' }}>
-                                STATUS: REFUNDED
+                        <div className="receipt-row">
+                            <span>Date:</span>
+                            <span>{receipt.date}</span>
+                        </div>
+                        <div className="receipt-row">
+                            <span>Customer:</span>
+                            <span>{receipt.customerName || 'Walk-in Customer'}</span>
+                        </div>
+                        <div className="receipt-row">
+                            <span>Payment:</span>
+                            <span>{receipt.paymentMethod}</span>
+                        </div>
+
+                        <div className="receipt-divider" />
+
+                        {items.map((item, idx) => {
+                            const qty = Number(item.qty || 0);
+                            const price = Number(item.price || 0);
+                            const discountPct = Number(item.itemDiscountPct || 0);
+                            const lineTotal = qty * price * (1 - discountPct / 100);
+                            return (
+                                <div key={`${item.id || idx}-${idx}`} className="receipt-row">
+                                    <div>
+                                        <div style={{ fontWeight: 600 }}>{item.name}</div>
+                                        <div style={{ fontSize: '0.7rem', color: '#475569' }}>
+                                            {qty} {item.unit || 'pcs'} × {price.toFixed(2)}
+                                            {discountPct > 0 ? ` (-${discountPct}%)` : ''}
+                                        </div>
+                                    </div>
+                                    <div style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                        {currency} {lineTotal.toFixed(2)}
+                                    </div>
+                                </div>
+                            );
+                        })}
+
+                        <div className="receipt-divider" />
+
+                        <div className="receipt-row">
+                            <span>Subtotal</span>
+                            <span>
+                                {currency} {Number(receipt.subtotal || 0).toFixed(2)}
+                            </span>
+                        </div>
+
+                        {Number(receipt.discountAmount || 0) > 0 && (
+                            <div className="receipt-row">
+                                <span>Discount</span>
+                                <span>
+                                    -{currency} {Number(receipt.discountAmount || 0).toFixed(2)}
+                                </span>
                             </div>
                         )}
-                    </div>
 
-                    <div className="receipt-divider" />
-
-                    {receipt.items.map((item) => (
-                        <div key={item.id} className="receipt-row">
-                            <span>
-                                {item.qty}x {item.name}
-                            </span>
-                            <span>{getLineAmount(item).toLocaleString()}</span>
-                        </div>
-                    ))}
-
-                    <div className="receipt-divider" />
-
-                    <div className="receipt-row">
-                        <span>Subtotal</span>
-                        <span>
-                            {shopSettings.currency} {receipt.subtotal.toLocaleString()}
-                        </span>
-                    </div>
-                    {receipt.discountAmount > 0 && (
                         <div className="receipt-row">
-                            <span>Discount</span>
+                            <span>VAT ({Number(shopSettings.vatRate ?? 16)}%)</span>
                             <span>
-                                -{shopSettings.currency} {receipt.discountAmount.toLocaleString()}
+                                {currency} {Number(receipt.tax || 0).toFixed(2)}
                             </span>
                         </div>
-                    )}
-                    <div className="receipt-row">
-                        <span>VAT ({shopSettings.vatRate}%)</span>
-                        <span>
-                            {shopSettings.currency} {receipt.tax.toLocaleString()}
-                        </span>
-                    </div>
-                    <div
-                        className="receipt-row"
-                        style={{ fontWeight: 'bold', fontSize: '0.95rem', marginTop: '6px' }}
-                    >
-                        <span>TOTAL PAID</span>
-                        <span>
-                            {shopSettings.currency} {receipt.total.toLocaleString()}
-                        </span>
-                    </div>
-                    <div className="receipt-row" style={{ fontSize: '0.78rem', marginTop: '4px' }}>
-                        <span>Payment Mode</span>
-                        <span>{receipt.paymentMethod}</span>
-                    </div>
 
-                    <div className="receipt-divider" />
-                    <div className="receipt-center" style={{ fontSize: '0.75rem', marginBottom: 0 }}>
-                        {shopSettings.receiptFooter}
+                        <div
+                            className="receipt-row"
+                            style={{ fontWeight: 700, fontSize: '0.9rem', marginTop: '6px' }}
+                        >
+                            <span>TOTAL</span>
+                            <span>
+                                {currency} {Number(receipt.total || 0).toFixed(2)}
+                            </span>
+                        </div>
+
+                        <div className="receipt-divider" />
+
+                        <div className="receipt-center" style={{ marginBottom: 0 }}>
+                            {shopSettings.receiptFooter || 'Thank you for shopping with us!'}
+                        </div>
                     </div>
                 </div>
 
-                <div className="modal-footer-btns" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
-                    <button
-                        type="button"
-                        className="icon-pill-btn"
-                        style={{ justifyContent: 'center', padding: '12px' }}
-                        onClick={() => window.print()}
-                    >
-                        <Printer size={16} />
-                        <span>Print</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        className="icon-pill-btn"
-                        style={{ justifyContent: 'center', padding: '12px' }}
-                        onClick={handleDownloadReceipt}
-                    >
-                        <Download size={16} />
-                        <span>Save .TXT</span>
-                    </button>
-
+                <div className="modal-footer-btns">
                     <button
                         type="button"
                         className="checkout-btn"
-                        style={{ padding: '12px', fontSize: '0.9rem' }}
-                        onClick={onClose}
+                        style={{ display: 'inline-flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}
+                        onClick={() => printReceipt(receipt, shopSettings, paperSize)}
                     >
-                        Done
+                        <Printer size={16} />
+                        <span>Print Receipt</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        className="secondary-btn"
+                        style={{ display: 'inline-flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}
+                        onClick={() => downloadReceiptFile(receipt, shopSettings)}
+                    >
+                        <Download size={16} />
+                        <span>Download</span>
                     </button>
                 </div>
             </div>

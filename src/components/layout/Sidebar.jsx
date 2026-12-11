@@ -1,88 +1,97 @@
 import {
-    LayoutDashboard,
-    ShoppingCart,
+    LayoutGrid,
+    ShoppingBag,
     Package,
     Receipt,
     Users,
     BarChart3,
     Settings,
-    Store,
     Lock,
+    Store,
 } from 'lucide-react';
+import logo from './logo.png';
 
 const NAV_ITEMS = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'pos', label: 'POS Terminal', icon: ShoppingCart },
+    { id: 'pos', label: 'POS Terminal', icon: ShoppingBag },
+    { id: 'overview', label: 'Overview', icon: LayoutGrid },
     { id: 'inventory', label: 'Inventory', icon: Package },
-    { id: 'sales', label: 'Sales & Orders', icon: Receipt },
+    { id: 'sales', label: 'Sales History', icon: Receipt },
     { id: 'customers', label: 'Customers', icon: Users },
-    { id: 'reports', label: 'Reports', icon: BarChart3 },
+    { id: 'reports', label: 'Reports & P&L', icon: BarChart3 },
     { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 export default function Sidebar({
-    shopName,
+    shopName = 'DukaGlass',
     activePage,
     onSelectPage,
-    lowStockCount,
+    lowStockCount = 0,
     currentStaff,
+    backendOnline = false,
     onLock,
 }) {
     return (
-        <aside className="sidebar glass-panel">
+        <aside className="glass-panel sidebar">
             <div>
                 <div className="brand">
                     <div className="brand-badge">
-                        <Store size={20} />
+                        <img src={logo} alt={shopName} />
                     </div>
-                    <span style={{ fontSize: '1.05rem' }}>{shopName.split(' ')[0]}</span>
+                    <span>{shopName}</span>
+                </div>
+
+                <div style={{ padding: '12px 8px 0' }}>
+                    <span className={`sync-pill ${backendOnline ? 'online' : 'offline'}`}>
+                        <span className="sync-dot" />
+                        <span>{backendOnline ? 'Online' : 'Offline'}</span>
+                    </span>
                 </div>
 
                 <nav className="nav-links">
-                    {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
-                        <button
-                            key={id}
-                            className={`nav-item ${activePage === id ? 'active' : ''}`}
-                            onClick={() => onSelectPage(id)}
-                        >
-                            <Icon size={18} />
-                            <span>{label}</span>
-                            {id === 'inventory' && lowStockCount > 0 && (
-                                <span
-                                    className="badge-count"
-                                    style={{ marginLeft: 'auto', background: 'var(--danger)' }}
-                                >
-                                    {lowStockCount}
-                                </span>
-                            )}
-                        </button>
-                    ))}
+                    {NAV_ITEMS.map((item) => {
+                        const Icon = item.icon;
+                        const isActive = activePage === item.id;
+                        return (
+                            <button
+                                key={item.id}
+                                type="button"
+                                className={`nav-item ${isActive ? 'active' : ''}`}
+                                onClick={() => onSelectPage(item.id)}
+                            >
+                                <Icon size={18} />
+                                <span style={{ flex: 1 }}>{item.label}</span>
+                                {item.id === 'inventory' && lowStockCount > 0 && (
+                                    <span className="badge-count">{lowStockCount}</span>
+                                )}
+                            </button>
+                        );
+                    })}
                 </nav>
             </div>
 
-            <div
-                className="glass-panel"
-                style={{
-                    padding: '12px',
-                    borderRadius: '14px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                }}
-            >
-                <div>
-                    <p style={{ fontSize: '0.8rem', fontWeight: 700 }}>{currentStaff.name}</p>
-                    <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                        {currentStaff.role} • #01
-                    </p>
-                </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '16px' }}>
+                {currentStaff && (
+                    <div
+                        style={{
+                            padding: '10px 12px',
+                            borderRadius: '12px',
+                            background: 'rgba(255, 255, 255, 0.72)',
+                            border: '1px solid rgba(203, 213, 225, 0.8)',
+                        }}
+                    >
+                        <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{currentStaff.name}</div>
+                        <div className="stock-badge">{currentStaff.role}</div>
+                    </div>
+                )}
+
                 <button
+                    type="button"
+                    className="secondary-btn"
+                    style={{ display: 'inline-flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}
                     onClick={onLock}
-                    className="icon-pill-btn"
-                    title="Lock Screen"
-                    style={{ padding: '8px' }}
                 >
                     <Lock size={15} />
+                    <span>Lock / Sign Out <h6>{shopName}</h6></span>
                 </button>
             </div>
         </aside>

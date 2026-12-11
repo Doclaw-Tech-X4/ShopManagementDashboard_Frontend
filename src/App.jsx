@@ -19,6 +19,7 @@ import ScannerModal from './components/modals/ScannerModal';
 import {
   customersApi,
   inventoryApi,
+  posApi,
   reportsApi,
   salesApi,
   setAuthToken,
@@ -66,6 +67,7 @@ export default function App() {
   const [scannerMode, setScannerMode] = useState('sell');
   const [scannedNewSku, setScannedNewSku] = useState('');
   const [scanNotice, setScanNotice] = useState('');
+  const [backendOnline, setBackendOnline] = useState(false);
 
   useEffect(() => {
     if (activeUser?.token) {
@@ -88,6 +90,11 @@ export default function App() {
         ]);
 
         if (!active) return;
+
+        const anySucceeded = [prods, sales, custs, exps, cfg].some(
+          (r) => r.status === 'fulfilled'
+        );
+        setBackendOnline(anySucceeded);
 
         if (prods.status === 'fulfilled' && Array.isArray(prods.value)) {
           setProducts(
@@ -162,7 +169,7 @@ export default function App() {
           }));
         }
       } catch {
-        // Offline / backend unavailable: localStorage state remains active
+        if (active) setBackendOnline(false);
       }
     }
 
@@ -243,7 +250,11 @@ export default function App() {
         const sku = normalizeCode(p.sku).toLowerCase();
         const barcode = normalizeCode(p.barcode).toLowerCase();
         const idStr = String(p.id ?? '').trim().toLowerCase();
-        return (sku && sku === needle) || (barcode && barcode === needle) || (idStr && idStr === needle);
+        return (
+          (sku && sku === needle) ||
+          (barcode && barcode === needle) ||
+          (idStr && idStr === needle)
+        );
       }) || null
     );
   };
@@ -299,7 +310,10 @@ export default function App() {
       setScannerOpen(false);
       setScannerMode('inventory');
       setActivePage('inventory');
-      setScannedNewSku(code);
+      setScannedNewSku('');
+      requestAnimationFrame(() => {
+        setScannedNewSku(code);
+      });
       setScanNotice(`Barcode "${code}" picked. Auto-filled into Add Product.`);
     }
   };
@@ -352,7 +366,7 @@ export default function App() {
     setHeldOrders((prev) => prev.filter((o) => o.id !== order.id));
   };
 
-  const handleCheckout = ({ lineItems, discountAmount, subtotal, tax, total }) => {
+  const handleCheckout = async ({ lineItems, discountAmount, subtotal, tax, total }) => {
     if (cart.length === 0) return;
 
     const totalCost = (lineItems || cart).reduce(
@@ -406,27 +420,179 @@ export default function App() {
     setCart([]);
     setDiscountPercent(0);
     setSelectedCustomerId('');
+
+    try {
+      const createdSale = await posApi.checkout({
+        customer_id: linkedCustomer?.id ?? null,
+        discount_pct: Number(discountPercent || 0),
+        payment_method: paymentMethod,
+        items: (lineItems || cart).map((item) => ({
+          product_id: item.id,
+          qty: Number(item.qty),
+          discount_pct: Number(item.itemDiscountPct || 0),
+        })),
+      });
+      setBackendOnline(true);
+      if (createdSale?.receipt_no) {
+        setReceiptData((prev) => (prev ? { ...prev, receiptNo: createdSale.receipt_no } : prev));
+        setSalesHistory((prev) =>
+          prev.map((s) =>
+            s.receiptNo === saleRecord.receiptNo ? { ...s, receiptNo: createdSale.receipt_no } : s
+          )
+        );
+      }
+    } catch {
+      setBackendOnline(false);
+    }
   };
 
-  const handleRestock = (productId, qty) => {
-    setProducts((prev) =>
-      prev.map((item) =>
-        item.id === productId ? { ...item, stock: Number((item.stock + qty).toFixed(3)) } : item
-      )
-    );
-  };
-
-  const handleAddProduct = (newProd) => {
+  const handleAddProduct = async (newProd) => {
     const cleanSku = normalizeCode(newProd.sku || newProd.barcode || `SKU-${Date.now()}`);
     const cleanBarcode = normalizeCode(newProd.barcode || cleanSku);
-    setProducts((prev) => [
-      {
-        ...newProd,
+    const localProduct = {
+      ...newProd,
+      sku: cleanSku,
+      barcode: cleanBarcode,
+    };
+
+    setProducts((prev) => [localProduct, ...prev]);
+
+    try {
+      const saved = await inventoryApi.createProduct({
         sku: cleanSku,
         barcode: cleanBarcode,
-      },
-      ...prev,
-    ]);
+        name: localProduct.name,
+        category: localProduct.category || 'General',
+        unit: localProduct.unit || 'pcs',
+        allow_decimal: Boolean(localProduct.allowDecimal),
+        cost: Number(localProduct.cost || 0),
+        price: Number(localProduct.price || 0),
+        stock: Number(localProduct.stock || 0),
+        min_stock: Number(localProduct.minStock ?? 5),
+      });
+      setBackendOnline(true);
+      if (saved?.id) {
+        setProducts((prev) =>
+          prev.map((p) =>
+            p.id === localProduct.id
+              ? {
+                ...p,
+                id: saved.id,
+                sku: saved.sku || cleanSku,
+                barcode: saved.barcode || cleanBarcode,
+                cost: Number(saved.cost ?? p.cost),
+                price: Number(saved.price ?? p.price),
+                stock: Number(saved.stock ?? p.stock),
+                minStock: Number(saved.min_stock ?? p.minStock),
+              }
+              : p
+          )
+        );
+      }
+    } catch {
+      setBackendOnline(false);
+    }
+  };
+
+  const handleUpdateProduct = async (updatedProd) => {
+    setProducts((prev) =>
+      prev.map((item) => (item.id === updatedProd.id ? updatedProd : item))
+    );
+
+    try {
+      await inventoryApi.updateProduct(updatedProd.id, {
+        sku: updatedProd.sku,
+        barcode: updatedProd.barcode,
+        name: updatedProd.name,
+        category: updatedProd.category,
+        unit: updatedProd.unit,
+        allow_decimal: Boolean(updatedProd.allowDecimal),
+        cost: Number(updatedProd.cost || 0),
+        price: Number(updatedProd.price || 0),
+        stock: Number(updatedProd.stock || 0),
+        min_stock: Number(updatedProd.minStock ?? 5),
+      });
+      setBackendOnline(true);
+    } catch {
+      setBackendOnline(false);
+    }
+  };
+
+  const handleRestock = async (productId, qty) => {
+    const delta = Number(qty || 0);
+    if (!delta) return;
+
+    const target = products.find((p) => p.id === productId);
+    const nextStock = Math.max(0, Number(((target?.stock || 0) + delta).toFixed(3)));
+
+    setProducts((prev) =>
+      prev.map((item) => (item.id === productId ? { ...item, stock: nextStock } : item))
+    );
+
+    try {
+      await inventoryApi.updateProduct(productId, { stock: nextStock });
+      setBackendOnline(true);
+    } catch {
+      setBackendOnline(false);
+    }
+  };
+
+  const handleAddCustomer = async (cust) => {
+    setCustomers((prev) => [cust, ...prev]);
+
+    try {
+      const saved = await customersApi.createCustomer({
+        name: cust.name,
+        phone: cust.phone || '',
+        email: cust.email || '',
+      });
+      setBackendOnline(true);
+      if (saved?.id) {
+        setCustomers((prev) =>
+          prev.map((c) => (c.id === cust.id ? { ...c, id: saved.id } : c))
+        );
+      }
+    } catch {
+      setBackendOnline(false);
+    }
+  };
+
+  const handleAddExpense = async (exp) => {
+    setExpenses((prev) => [exp, ...prev]);
+
+    try {
+      const saved = await reportsApi.createExpense({
+        title: exp.title,
+        category: exp.category || 'Utilities',
+        amount: Number(exp.amount || 0),
+      });
+      setBackendOnline(true);
+      if (saved?.id) {
+        setExpenses((prev) =>
+          prev.map((e) => (e.id === exp.id ? { ...e, id: saved.id } : e))
+        );
+      }
+    } catch {
+      setBackendOnline(false);
+    }
+  };
+
+  const handleSaveSettings = async (nextSettings) => {
+    setShopSettings(nextSettings);
+
+    try {
+      await settingsApi.updateSettings({
+        shop_name: nextSettings.shopName,
+        location: nextSettings.location,
+        kra_pin: nextSettings.kraPin,
+        currency: nextSettings.currency,
+        vat_rate: Number(nextSettings.vatRate ?? 0),
+        receipt_footer: nextSettings.receiptFooter || '',
+      });
+      setBackendOnline(true);
+    } catch {
+      setBackendOnline(false);
+    }
   };
 
   const handleExportCSV = () => {
@@ -462,6 +628,7 @@ export default function App() {
           onSelectPage={setActivePage}
           lowStockCount={lowStockCount}
           currentStaff={currentStaff}
+          backendOnline={backendOnline}
           onLock={() => setActiveUser(null)}
         />
 
@@ -510,6 +677,7 @@ export default function App() {
             currency={shopSettings.currency}
             onRestock={handleRestock}
             onAddProduct={handleAddProduct}
+            onUpdateProduct={handleUpdateProduct}
             onOpenScanner={() => {
               setScanNotice('');
               setScannerMode('inventory');
@@ -536,7 +704,7 @@ export default function App() {
           <CustomersView
             customers={customers}
             currency={shopSettings.currency}
-            onAddCustomer={(cust) => setCustomers((prev) => [cust, ...prev])}
+            onAddCustomer={handleAddCustomer}
           />
         )}
 
@@ -547,13 +715,13 @@ export default function App() {
             products={products}
             shopSettings={shopSettings}
             currentStaff={currentStaff}
-            onAddExpense={(exp) => setExpenses((prev) => [exp, ...prev])}
+            onAddExpense={handleAddExpense}
             onExportCSV={handleExportCSV}
           />
         )}
 
         {activePage === 'settings' && (
-          <SettingsView settings={shopSettings} onSaveSettings={setShopSettings} />
+          <SettingsView settings={shopSettings} onSaveSettings={handleSaveSettings} />
         )}
       </div>
 
