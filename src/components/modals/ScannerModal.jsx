@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
-import './scannerModal.css';
+import './ScannerModal.css';
 
 const READER_ELEMENT_ID = 'duka-qr-reader';
 
