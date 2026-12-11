@@ -1,144 +1,155 @@
-import { useEffect, useState } from 'react';
-import { Search, Plus, ScanBarcode } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import AddProductModal from './AddProductModal';
 
 export default function InventoryView({
-    products,
-    currency,
+    products = [],
+    currency = 'KES',
     onRestock,
     onAddProduct,
     onOpenScanner,
-    scannedNewSku,
+    scannedNewSku = '',
+    scanNotice = '',
     onClearScannedNewSku,
 }) {
     const [search, setSearch] = useState('');
-    const [showModal, setShowModal] = useState(false);
+    const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
     useEffect(() => {
         if (scannedNewSku) {
-            setShowModal(true);
+            setIsAddModalOpen(true);
         }
     }, [scannedNewSku]);
 
-    const filtered = products.filter(
-        (p) =>
-            p.name.toLowerCase().includes(search.toLowerCase()) ||
-            p.sku.toLowerCase().includes(search.toLowerCase())
-    );
+    const handleCloseModal = () => {
+        setIsAddModalOpen(false);
+        if (onClearScannedNewSku) {
+            onClearScannedNewSku();
+        }
+    };
+
+    const filteredProducts = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        if (!q) return products;
+        return products.filter(
+            (p) =>
+                String(p.name || '').toLowerCase().includes(q) ||
+                String(p.sku || '').toLowerCase().includes(q) ||
+                String(p.barcode || '').toLowerCase().includes(q) ||
+                String(p.category || '').toLowerCase().includes(q)
+        );
+    }, [products, search]);
 
     return (
-        <>
-            <main className="glass-panel" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px' }}>
-                    <h2>Inventory & Products</h2>
-                    <div style={{ display: 'flex', gap: '10px', flex: 1, maxWidth: '620px' }}>
-                        <div className="search-box">
-                            <Search size={16} color="var(--text-muted)" />
-                            <input
-                                type="text"
-                                placeholder="Filter by name or SKU..."
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
-                            />
-                        </div>
-                        <button
-                            type="button"
-                            className="icon-pill-btn"
-                            style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}
-                            onClick={onOpenScanner}
-                        >
-                            <ScanBarcode size={16} />
-                            <span>Scan Stock</span>
-                        </button>
-                        <button
-                            className="checkout-btn"
-                            style={{
-                                width: 'auto',
-                                padding: '10px 16px',
-                                fontSize: '0.88rem',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '6px',
-                                whiteSpace: 'nowrap',
-                            }}
-                            onClick={() => setShowModal(true)}
-                        >
-                            <Plus size={16} /> Add Product
-                        </button>
-                    </div>
+        <section className="catalog-section">
+            <div className="glass-panel top-bar" style={{ flexWrap: 'wrap' }}>
+                <div>
+                    <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Inventory</h2>
+                    <p className="stock-badge">Manage products, barcodes, stock levels, and restocks</p>
                 </div>
 
-                <div style={{ overflowX: 'auto' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.9rem' }}>
-                        <thead>
-                            <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.8)', color: 'var(--text-muted)' }}>
-                                <th style={{ padding: '12px' }}>SKU</th>
-                                <th style={{ padding: '12px' }}>Product</th>
-                                <th style={{ padding: '12px' }}>Category</th>
-                                <th style={{ padding: '12px' }}>Cost</th>
-                                <th style={{ padding: '12px' }}>Selling Price</th>
-                                <th style={{ padding: '12px' }}>Stock</th>
-                                <th style={{ padding: '12px' }}>Quick Restock</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filtered.map((prod) => (
-                                <tr key={prod.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.5)' }}>
-                                    <td style={{ padding: '12px', fontWeight: 600 }}>{prod.sku}</td>
-                                    <td style={{ padding: '12px', fontWeight: 700 }}>{prod.name}</td>
-                                    <td style={{ padding: '12px' }}>
-                                        <span className="product-tag">{prod.category}</span>
-                                    </td>
-                                    <td style={{ padding: '12px' }}>
-                                        {currency} {prod.cost.toLocaleString()}
-                                    </td>
-                                    <td style={{ padding: '12px', fontWeight: 600 }}>
-                                        {currency} {prod.price.toLocaleString()}
-                                    </td>
-                                    <td style={{ padding: '12px' }}>
+                <div className="cart-actions">
+                    <button type="button" className="pill active" onClick={onOpenScanner}>
+                        Scan Barcode
+                    </button>
+                    <button
+                        type="button"
+                        className="checkout-btn"
+                        style={{ width: 'auto', padding: '10px 18px', fontSize: '0.9rem' }}
+                        onClick={() => {
+                            if (onClearScannedNewSku) onClearScannedNewSku();
+                            setIsAddModalOpen(true);
+                        }}
+                    >
+                        + Add Product
+                    </button>
+                </div>
+            </div>
+
+            {scanNotice && (
+                <div
+                    className="glass-panel"
+                    style={{
+                        padding: '12px 18px',
+                        color: 'var(--primary)',
+                        fontWeight: 600,
+                        fontSize: '0.88rem',
+                    }}
+                >
+                    {scanNotice}
+                </div>
+            )}
+
+            <div className="glass-panel" style={{ padding: '14px 18px' }}>
+                <div className="search-box">
+                    <input
+                        type="text"
+                        placeholder="Search by product name, barcode, SKU, or category..."
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                    />
+                </div>
+            </div>
+
+            <div className="glass-panel" style={{ padding: '18px', overflowX: 'auto' }}>
+                {filteredProducts.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '32px 16px', color: 'var(--text-muted)' }}>
+                        <p style={{ fontWeight: 600 }}>No inventory items added yet.</p>
+                        <p style={{ fontSize: '0.85rem', marginTop: '6px' }}>
+                            Click Scan Barcode or + Add Product to add your items.
+                        </p>
+                    </div>
+                ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                        {filteredProducts.map((product) => {
+                            const isLow = Number(product.stock) <= Number(product.minStock ?? 5);
+                            return (
+                                <div key={product.id} className="cart-item">
+                                    <div>
+                                        <span className="product-tag">{product.barcode || product.sku}</span>
+                                        <div className="product-title">{product.name}</div>
+                                        <div className="stock-badge">
+                                            {product.category || 'General'} · Cost: {currency}{' '}
+                                            {Number(product.cost || 0).toLocaleString()} · Sell: {currency}{' '}
+                                            {Number(product.price || 0).toLocaleString()}
+                                        </div>
+                                    </div>
+
+                                    <div className="qty-controls">
                                         <span
+                                            className="stock-badge"
                                             style={{
-                                                padding: '4px 10px',
-                                                borderRadius: '999px',
-                                                fontSize: '0.78rem',
+                                                color: isLow ? 'var(--danger)' : 'var(--text-main)',
                                                 fontWeight: 700,
-                                                background:
-                                                    prod.stock <= prod.minStock
-                                                        ? 'rgba(239,68,68,0.15)'
-                                                        : 'rgba(16,185,129,0.15)',
-                                                color: prod.stock <= prod.minStock ? 'var(--danger)' : 'var(--success)',
                                             }}
                                         >
-                                            {prod.stock} units
+                                            {product.stock} {product.unit || 'pcs'}
                                         </span>
-                                    </td>
-                                    <td style={{ padding: '12px' }}>
-                                        <button className="icon-pill-btn" onClick={() => onRestock(prod.id, 5)}>
-                                            +5 Stock
+                                        <button
+                                            type="button"
+                                            className="qty-btn"
+                                            onClick={() => onRestock && onRestock(product.id, 1)}
+                                            title="Restock +1"
+                                        >
+                                            +
                                         </button>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            </main>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+            </div>
 
-            {showModal && (
-                <AddProductModal
-                    currency={currency}
-                    initialSku={scannedNewSku}
-                    onClose={() => {
-                        setShowModal(false);
-                        onClearScannedNewSku();
-                    }}
-                    onSave={(product) => {
-                        onAddProduct(product);
-                        setShowModal(false);
-                        onClearScannedNewSku();
-                    }}
-                />
-            )}
-        </>
+            <AddProductModal
+                isOpen={isAddModalOpen}
+                initialSku={scannedNewSku}
+                currency={currency}
+                onClose={handleCloseModal}
+                onSave={(newProduct) => {
+                    onAddProduct(newProduct);
+                    handleCloseModal();
+                }}
+            />
+        </section>
     );
 }

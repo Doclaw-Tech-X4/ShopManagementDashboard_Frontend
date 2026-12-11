@@ -1,10 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import useLocalStorageState from './hooks/useLocalStorageState';
 import {
-  INITIAL_PRODUCTS,
-  INITIAL_SALES,
-  INITIAL_CUSTOMERS,
-  INITIAL_EXPENSES,
   STAFF_ACCOUNTS,
   INITIAL_SHOP_SETTINGS,
 } from './data/initialData';
@@ -20,6 +16,14 @@ import ReportsView from './components/reports/ReportsView';
 import SettingsView from './components/settings/SettingsView';
 import ReceiptModal from './components/modals/ReceiptModal';
 import ScannerModal from './components/modals/ScannerModal';
+import {
+  customersApi,
+  inventoryApi,
+  reportsApi,
+  salesApi,
+  setAuthToken,
+  settingsApi,
+} from './services/api';
 
 const INITIAL_AUTH_USERS = [
   {
@@ -34,6 +38,10 @@ const INITIAL_AUTH_USERS = [
   },
 ];
 
+function normalizeCode(raw) {
+  return String(raw || '').trim();
+}
+
 export default function App() {
   const [authUsers, setAuthUsers] = useLocalStorageState('dukaglass_auth_users_v1', INITIAL_AUTH_USERS);
   const [activeUser, setActiveUser] = useLocalStorageState('dukaglass_active_user_v1', null);
@@ -42,17 +50,14 @@ export default function App() {
   const [activePage, setActivePage] = useLocalStorageState('dukaglass_active_page_v1', 'pos');
   const [shopSettings, setShopSettings] = useLocalStorageState('dukaglass_settings_v1', INITIAL_SHOP_SETTINGS);
 
-  const [products, setProducts] = useLocalStorageState('dukaglass_products_v1', INITIAL_PRODUCTS);
-  const [salesHistory, setSalesHistory] = useLocalStorageState('dukaglass_sales_v1', INITIAL_SALES);
-  const [customers, setCustomers] = useLocalStorageState('dukaglass_customers_v1', INITIAL_CUSTOMERS);
-  const [expenses, setExpenses] = useLocalStorageState('dukaglass_expenses_v1', INITIAL_EXPENSES);
+  const [products, setProducts] = useLocalStorageState('dukaglass_products_v1', []);
+  const [salesHistory, setSalesHistory] = useLocalStorageState('dukaglass_sales_v1', []);
+  const [customers, setCustomers] = useLocalStorageState('dukaglass_customers_v1', []);
+  const [expenses, setExpenses] = useLocalStorageState('dukaglass_expenses_v1', []);
 
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [discountPercent, setDiscountPercent] = useState(0);
-  const [cart, setCart] = useLocalStorageState('dukaglass_cart_v1', [
-    { id: 1, name: 'Wireless Mouse', price: 1850, cost: 1200, qty: 1, unit: 'pcs' },
-    { id: 8, name: '65W GaN Charger', price: 2900, cost: 1950, qty: 1, unit: 'pcs' },
-  ]);
+  const [cart, setCart] = useLocalStorageState('dukaglass_cart_v1', []);
   const [heldOrders, setHeldOrders] = useLocalStorageState('dukaglass_held_orders_v1', []);
   const [paymentMethod, setPaymentMethod] = useState('M-Pesa');
   const [receiptData, setReceiptData] = useState(null);
@@ -60,6 +65,112 @@ export default function App() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerMode, setScannerMode] = useState('sell');
   const [scannedNewSku, setScannedNewSku] = useState('');
+  const [scanNotice, setScanNotice] = useState('');
+
+  useEffect(() => {
+    if (activeUser?.token) {
+      setAuthToken(activeUser.token);
+    }
+  }, [activeUser]);
+
+  useEffect(() => {
+    if (!activeUser) return;
+    let active = true;
+
+    async function hydrateFromBackend() {
+      try {
+        const [prods, sales, custs, exps, cfg] = await Promise.allSettled([
+          inventoryApi.listProducts(),
+          salesApi.listSales(),
+          customersApi.listCustomers(),
+          reportsApi.listExpenses(),
+          settingsApi.getSettings(),
+        ]);
+
+        if (!active) return;
+
+        if (prods.status === 'fulfilled' && Array.isArray(prods.value)) {
+          setProducts(
+            prods.value.map((p) => ({
+              ...p,
+              barcode: p.barcode || p.sku || '',
+              cost: Number(p.cost),
+              price: Number(p.price),
+              stock: Number(p.stock),
+              minStock: Number(p.min_stock ?? p.minStock ?? 5),
+            }))
+          );
+        }
+
+        if (sales.status === 'fulfilled' && Array.isArray(sales.value)) {
+          setSalesHistory(
+            sales.value.map((s) => ({
+              receiptNo: s.receipt_no,
+              date: new Date(s.created_at).toLocaleString(),
+              createdAt: s.created_at,
+              customerName: s.customer_name,
+              items: (s.items || []).map((i) => ({
+                id: i.product_id,
+                name: i.product_name,
+                unit: i.unit,
+                qty: Number(i.qty),
+                price: Number(i.unit_price),
+                cost: Number(i.unit_cost),
+                itemDiscountPct: Number(i.discount_pct),
+              })),
+              subtotal: Number(s.subtotal),
+              discountAmount: Number(s.discount_amount),
+              tax: Number(s.tax_amount),
+              total: Number(s.total),
+              profit: Number(s.profit),
+              paymentMethod: s.payment_method,
+              status: s.status,
+            }))
+          );
+        }
+
+        if (custs.status === 'fulfilled' && Array.isArray(custs.value)) {
+          setCustomers(
+            custs.value.map((c) => ({
+              ...c,
+              totalSpent: Number(c.total_spent ?? c.totalSpent ?? 0),
+              visits: Number(c.visits ?? 0),
+              points: Number(c.points ?? 0),
+            }))
+          );
+        }
+
+        if (exps.status === 'fulfilled' && Array.isArray(exps.value)) {
+          setExpenses(
+            exps.value.map((e) => ({
+              ...e,
+              amount: Number(e.amount),
+              date: new Date(e.created_at).toLocaleDateString(),
+            }))
+          );
+        }
+
+        if (cfg.status === 'fulfilled' && cfg.value) {
+          setShopSettings((prev) => ({
+            ...prev,
+            shopName: cfg.value.shop_name || prev.shopName,
+            location: cfg.value.location || prev.location,
+            kraPin: cfg.value.kra_pin || prev.kraPin,
+            currency: cfg.value.currency || prev.currency,
+            vatRate: Number(cfg.value.vat_rate ?? prev.vatRate),
+            receiptFooter: cfg.value.receipt_footer || prev.receiptFooter,
+          }));
+        }
+      } catch {
+        // Offline / backend unavailable: localStorage state remains active
+      }
+    }
+
+    hydrateFromBackend();
+    return () => {
+      active = false;
+    };
+  }, [activeUser, setProducts, setSalesHistory, setCustomers, setExpenses, setShopSettings]);
 
   const handleRegisterAccount = (newUser) => {
     const record = { ...newUser, resetToken: '' };
@@ -124,18 +235,73 @@ export default function App() {
 
   const currentStaff = activeUser || STAFF_ACCOUNTS[0];
 
+  const findProductByCode = (rawCode) => {
+    const needle = normalizeCode(rawCode).toLowerCase();
+    if (!needle) return null;
+    return (
+      products.find((p) => {
+        const sku = normalizeCode(p.sku).toLowerCase();
+        const barcode = normalizeCode(p.barcode).toLowerCase();
+        const idStr = String(p.id ?? '').trim().toLowerCase();
+        return (sku && sku === needle) || (barcode && barcode === needle) || (idStr && idStr === needle);
+      }) || null
+    );
+  };
+
   const addToCart = (product) => {
-    if (product.stock <= 0) return;
+    if (!product || Number(product.stock) <= 0) return;
     setCart((prev) => {
       const existing = prev.find((item) => item.id === product.id);
       if (existing) {
         if (existing.qty >= product.stock) return prev;
         return prev.map((item) =>
-          item.id === product.id ? { ...item, qty: item.qty + 1 } : item
+          item.id === product.id ? { ...item, qty: Number((item.qty + 1).toFixed(3)) } : item
         );
       }
       return [...prev, { ...product, qty: 1, itemDiscountPct: 0 }];
     });
+  };
+
+  const handleScanForInventory = (rawCode) => {
+    const code = normalizeCode(rawCode);
+    if (!code) return;
+    const existing = findProductByCode(code);
+    setScannerOpen(false);
+    setScannerMode('inventory');
+    setActivePage('inventory');
+    setScannedNewSku('');
+    requestAnimationFrame(() => {
+      setScannedNewSku(code);
+    });
+    setScanNotice(
+      existing
+        ? `Barcode "${code}" picked (matches "${existing.name}"). Pre-filled in Add Product.`
+        : `Barcode "${code}" picked. Auto-filled into Add Product.`
+    );
+  };
+
+  const handleScanForSale = (rawCode, preMatchedProduct = null) => {
+    const code = normalizeCode(rawCode);
+    if (!code) return;
+
+    const matched = preMatchedProduct || findProductByCode(code);
+    if (matched) {
+      addToCart(matched);
+      setScanNotice(`Added "${matched.name}" (${code}) to cart.`);
+      setScannerOpen(false);
+      return;
+    }
+
+    const addNew = window.confirm(
+      `Barcode/QR "${code}" is not in inventory. Open Add to Inventory with "${code}" pre-filled?`
+    );
+    if (addNew) {
+      setScannerOpen(false);
+      setScannerMode('inventory');
+      setActivePage('inventory');
+      setScannedNewSku(code);
+      setScanNotice(`Barcode "${code}" picked. Auto-filled into Add Product.`);
+    }
   };
 
   const updateQty = (id, delta) => {
@@ -250,10 +416,17 @@ export default function App() {
     );
   };
 
-  const handleScanNewProduct = (code) => {
-    setScannerOpen(false);
-    setActivePage('inventory');
-    setScannedNewSku(code);
+  const handleAddProduct = (newProd) => {
+    const cleanSku = normalizeCode(newProd.sku || newProd.barcode || `SKU-${Date.now()}`);
+    const cleanBarcode = normalizeCode(newProd.barcode || cleanSku);
+    setProducts((prev) => [
+      {
+        ...newProd,
+        sku: cleanSku,
+        barcode: cleanBarcode,
+      },
+      ...prev,
+    ]);
   };
 
   const handleExportCSV = () => {
@@ -310,6 +483,7 @@ export default function App() {
             onHoldOrder={handleHoldOrder}
             onResumeOrder={handleResumeOrder}
             onOpenScanner={() => {
+              setScanNotice('');
               setScannerMode('sell');
               setScannerOpen(true);
             }}
@@ -335,13 +509,18 @@ export default function App() {
             products={products}
             currency={shopSettings.currency}
             onRestock={handleRestock}
-            onAddProduct={(prod) => setProducts((prev) => [prod, ...prev])}
+            onAddProduct={handleAddProduct}
             onOpenScanner={() => {
+              setScanNotice('');
               setScannerMode('inventory');
               setScannerOpen(true);
             }}
             scannedNewSku={scannedNewSku}
-            onClearScannedNewSku={() => setScannedNewSku('')}
+            scanNotice={scanNotice}
+            onClearScannedNewSku={() => {
+              setScannedNewSku('');
+              setScanNotice('');
+            }}
           />
         )}
 
@@ -383,9 +562,9 @@ export default function App() {
         initialMode={scannerMode}
         products={products}
         onClose={() => setScannerOpen(false)}
-        onScanSell={addToCart}
-        onScanInventoryRestock={handleRestock}
-        onScanNewProduct={handleScanNewProduct}
+        onScanSell={handleScanForSale}
+        onScanInventoryRestock={handleScanForInventory}
+        onScanNewProduct={handleScanForInventory}
       />
 
       <ReceiptModal

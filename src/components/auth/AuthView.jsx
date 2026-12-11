@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Store, MailCheck, KeyRound, LogIn, ArrowLeft } from 'lucide-react';
 import AmbientBackground from '../layout/AmbientBackground';
+import { authApi, setAuthToken } from '../../services/api';
 import './AuthView.css';
 
 export default function AuthView({
@@ -22,94 +23,191 @@ export default function AuthView({
     const [otpCode, setOtpCode] = useState('');
     const [resetToken, setResetToken] = useState('');
     const [status, setStatus] = useState(null);
+    const [submitting, setSubmitting] = useState(false);
 
     const switchMode = (nextMode) => {
         setMode(nextMode);
         setStatus(null);
     };
 
-    const handleLogin = (e) => {
+    const handleLogin = async (e) => {
         e.preventDefault();
-        const matched = users.find(
-            (u) => u.email.toLowerCase() === email.trim().toLowerCase() && u.password === password
-        );
-
-        if (!matched) {
-            setStatus({ type: 'error', text: 'Invalid email or password.' });
-            return;
-        }
-
-        if (!matched.emailConfirmed) {
-            setEmail(matched.email);
-            setMode('confirm');
-            setStatus({
-                type: 'info',
-                text: 'Please confirm your email address before signing in.',
-            });
-            return;
-        }
-
+        const cleanEmail = email.trim().toLowerCase();
+        setSubmitting(true);
         setStatus(null);
-        onLoginSuccess(matched);
+
+        try {
+            const res = await authApi.login({ email: cleanEmail, password });
+            if (res.access_token) {
+                setAuthToken(res.access_token);
+            }
+            const userObj = res.user
+                ? {
+                    id: res.user.id,
+                    name: res.user.full_name,
+                    email: res.user.email,
+                    role: res.user.role,
+                    emailConfirmed: res.user.email_confirmed,
+                    token: res.access_token,
+                }
+                : { name: cleanEmail.split('@')[0], email: cleanEmail, role: 'Admin', emailConfirmed: true };
+
+            onLoginSuccess(userObj);
+            return;
+        } catch (apiErr) {
+            const msg = apiErr.message || '';
+            if (msg.toLowerCase().includes('not confirmed')) {
+                setEmail(cleanEmail);
+                setMode('confirm');
+                setStatus({ type: 'info', text: 'Please confirm your email address before signing in.' });
+                setSubmitting(false);
+                return;
+            }
+
+            // Local offline fallback
+            const matched = users.find(
+                (u) => u.email.toLowerCase() === cleanEmail && u.password === password
+            );
+            if (!matched) {
+                setStatus({ type: 'error', text: msg || 'Invalid email or password.' });
+                setSubmitting(false);
+                return;
+            }
+            if (!matched.emailConfirmed) {
+                setEmail(matched.email);
+                setMode('confirm');
+                setStatus({ type: 'info', text: 'Please confirm your email address before signing in.' });
+                setSubmitting(false);
+                return;
+            }
+            onLoginSuccess(matched);
+        } finally {
+            setSubmitting(false);
+        }
     };
 
-    const handleRegister = (e) => {
+    const handleRegister = async (e) => {
         e.preventDefault();
-        if (!name.trim() || !email.trim() || password.length < 6) {
+        const cleanEmail = email.trim().toLowerCase();
+        if (!name.trim() || !cleanEmail || password.length < 6) {
             setStatus({ type: 'error', text: 'Enter name, valid email, and password (min 6 chars).' });
             return;
         }
 
-        const exists = users.some((u) => u.email.toLowerCase() === email.trim().toLowerCase());
-        if (exists) {
-            setStatus({ type: 'error', text: 'An account with this email already exists.' });
-            return;
+        setSubmitting(true);
+        setStatus(null);
+
+        try {
+            const res = await authApi.register({
+                full_name: name.trim(),
+                email: cleanEmail,
+                password,
+                role: 'Admin',
+            });
+            onRegisterAccount({
+                id: res.user?.id || Date.now(),
+                name: res.user?.full_name || name.trim(),
+                email: cleanEmail,
+                password,
+                role: res.user?.role || 'Admin',
+                emailConfirmed: Boolean(res.user?.email_confirmed),
+                confirmationCode: '482910',
+            });
+            setEmail(cleanEmail);
+            setMode('confirm');
+            setStatus({
+                type: 'info',
+                text: res.message || `Confirmation code sent to ${cleanEmail}.`,
+            });
+        } catch (apiErr) {
+            const exists = users.some((u) => u.email.toLowerCase() === cleanEmail);
+            if (exists) {
+                setStatus({ type: 'error', text: 'An account with this email already exists.' });
+            } else {
+                const created = onRegisterAccount({
+                    id: Date.now(),
+                    name: name.trim(),
+                    email: cleanEmail,
+                    password,
+                    role: 'Admin',
+                    emailConfirmed: false,
+                    confirmationCode: '482910',
+                });
+                setEmail(created.email);
+                setMode('confirm');
+                setStatus({
+                    type: 'info',
+                    text: `Offline mode: confirmation code generated for ${created.email}. (Demo code: 482910)`,
+                });
+            }
+        } finally {
+            setSubmitting(false);
         }
-
-        const created = onRegisterAccount({
-            id: Date.now(),
-            name: name.trim(),
-            email: email.trim().toLowerCase(),
-            password,
-            role: 'Admin',
-            emailConfirmed: false,
-            confirmationCode: '482910',
-        });
-
-        setEmail(created.email);
-        setMode('confirm');
-        setStatus({
-            type: 'info',
-            text: `Confirmation code sent to ${created.email}. (Demo code: 482910)`,
-        });
     };
 
-    const handleConfirmSubmit = (e) => {
+    const handleConfirmSubmit = async (e) => {
         e.preventDefault();
         const targetEmail = (email || pendingConfirmationEmail).trim().toLowerCase();
-        const ok = onConfirmEmail(targetEmail, otpCode.trim());
-        if (!ok) {
-            setStatus({ type: 'error', text: 'Invalid confirmation code. Use 482910 for demo.' });
-            return;
+        setSubmitting(true);
+        setStatus(null);
+
+        try {
+            const res = await authApi.confirmEmail({
+                email: targetEmail,
+                token: otpCode.trim(),
+                type: 'signup',
+            });
+            if (res.access_token) {
+                setAuthToken(res.access_token);
+            }
+            onConfirmEmail(targetEmail, otpCode.trim(), true);
+            setOtpCode('');
+            setMode('login');
+            setStatus({ type: 'success', text: res.message || 'Email confirmed. You can now sign in.' });
+        } catch (apiErr) {
+            const ok = onConfirmEmail(targetEmail, otpCode.trim(), false);
+            if (!ok) {
+                setStatus({
+                    type: 'error',
+                    text: apiErr.message || 'Invalid confirmation code. Use 482910 in offline mode.',
+                });
+            } else {
+                setOtpCode('');
+                setMode('login');
+                setStatus({ type: 'success', text: 'Email confirmed. You can now sign in.' });
+            }
+        } finally {
+            setSubmitting(false);
         }
-        setOtpCode('');
-        setMode('login');
-        setStatus({ type: 'success', text: 'Email confirmed. You can now sign in.' });
     };
 
-    const handleForgotSubmit = (e) => {
+    const handleForgotSubmit = async (e) => {
         e.preventDefault();
         const cleanEmail = email.trim().toLowerCase();
-        const token = onRequestPasswordReset(cleanEmail);
-        setResetToken(token);
-        setMode('reset');
-        setStatus({
-            type: 'info',
-            text: `Reset instructions issued for ${cleanEmail}. (Demo token: ${token})`,
-        });
+        setSubmitting(true);
+        setStatus(null);
+
+        try {
+            const res = await authApi.forgotPassword({ email: cleanEmail });
+            setMode('reset');
+            setStatus({
+                type: 'info',
+                text: res.message || `Password reset instructions sent to ${cleanEmail}.`,
+            });
+        } catch {
+            const token = onRequestPasswordReset(cleanEmail);
+            setResetToken(token);
+            setMode('reset');
+            setStatus({
+                type: 'info',
+                text: `Offline mode: reset token issued for ${cleanEmail}. (Demo token: ${token})`,
+            });
+        } finally {
+            setSubmitting(false);
+        }
     };
 
-    const handleResetSubmit = (e) => {
+    const handleResetSubmit = async (e) => {
         e.preventDefault();
         if (password.length < 6) {
             setStatus({ type: 'error', text: 'New password must be at least 6 characters.' });
@@ -120,17 +218,33 @@ export default function AuthView({
             return;
         }
 
-        const ok = onResetPassword(email.trim().toLowerCase(), resetToken.trim(), password);
-        if (!ok) {
-            setStatus({ type: 'error', text: 'Invalid email or reset token.' });
-            return;
-        }
+        setSubmitting(true);
+        setStatus(null);
 
-        setPassword('');
-        setConfirmPassword('');
-        setResetToken('');
-        setMode('login');
-        setStatus({ type: 'success', text: 'Password updated. Sign in with your new password.' });
+        try {
+            await authApi.resetPassword({
+                access_token: resetToken.trim(),
+                new_password: password,
+            });
+            setPassword('');
+            setConfirmPassword('');
+            setResetToken('');
+            setMode('login');
+            setStatus({ type: 'success', text: 'Password updated. Sign in with your new password.' });
+        } catch (apiErr) {
+            const ok = onResetPassword(email.trim().toLowerCase(), resetToken.trim(), password);
+            if (!ok) {
+                setStatus({ type: 'error', text: apiErr.message || 'Invalid email or reset token.' });
+            } else {
+                setPassword('');
+                setConfirmPassword('');
+                setResetToken('');
+                setMode('login');
+                setStatus({ type: 'success', text: 'Password updated. Sign in with your new password.' });
+            }
+        } finally {
+            setSubmitting(false);
+        }
     };
 
     return (
@@ -216,11 +330,12 @@ export default function AuthView({
 
                             <button
                                 type="submit"
+                                disabled={submitting}
                                 className="checkout-btn"
                                 style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px', marginTop: '4px' }}
                             >
                                 <LogIn size={17} />
-                                <span>Sign In</span>
+                                <span>{submitting ? 'Signing In...' : 'Sign In'}</span>
                             </button>
                         </form>
                     )}
@@ -263,8 +378,8 @@ export default function AuthView({
                                 />
                             </div>
 
-                            <button type="submit" className="checkout-btn" style={{ marginTop: '4px' }}>
-                                Register & Send Code
+                            <button type="submit" disabled={submitting} className="checkout-btn" style={{ marginTop: '4px' }}>
+                                {submitting ? 'Registering...' : 'Register & Send Code'}
                             </button>
                         </form>
                     )}
@@ -289,7 +404,7 @@ export default function AuthView({
                                     type="text"
                                     className="auth-input"
                                     required
-                                    placeholder="Enter 6-digit code (e.g. 482910)"
+                                    placeholder="Enter confirmation code"
                                     value={otpCode}
                                     onChange={(e) => setOtpCode(e.target.value)}
                                 />
@@ -297,11 +412,12 @@ export default function AuthView({
 
                             <button
                                 type="submit"
+                                disabled={submitting}
                                 className="checkout-btn"
                                 style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}
                             >
                                 <MailCheck size={17} />
-                                <span>Confirm Email</span>
+                                <span>{submitting ? 'Verifying...' : 'Confirm Email'}</span>
                             </button>
                         </form>
                     )}
@@ -322,11 +438,12 @@ export default function AuthView({
 
                             <button
                                 type="submit"
+                                disabled={submitting}
                                 className="checkout-btn"
                                 style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}
                             >
                                 <KeyRound size={17} />
-                                <span>Send Reset Token</span>
+                                <span>{submitting ? 'Sending...' : 'Send Reset Link / Token'}</span>
                             </button>
                         </form>
                     )}
@@ -345,12 +462,12 @@ export default function AuthView({
                             </div>
 
                             <div className="auth-field">
-                                <label className="auth-label">Reset Token</label>
+                                <label className="auth-label">Recovery Token</label>
                                 <input
                                     type="text"
                                     className="auth-input"
                                     required
-                                    placeholder="Paste reset token"
+                                    placeholder="Paste recovery token from email"
                                     value={resetToken}
                                     onChange={(e) => setResetToken(e.target.value)}
                                 />
@@ -380,8 +497,8 @@ export default function AuthView({
                                 />
                             </div>
 
-                            <button type="submit" className="checkout-btn">
-                                Save New Password
+                            <button type="submit" disabled={submitting} className="checkout-btn">
+                                {submitting ? 'Updating...' : 'Save New Password'}
                             </button>
                         </form>
                     )}

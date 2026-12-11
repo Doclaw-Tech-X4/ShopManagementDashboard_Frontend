@@ -1,69 +1,215 @@
-import { useState } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
-export default function AddProductModal({ currency, onClose, onSave }) {
-    const [form, setForm] = useState({
-        sku: '',
-        name: '',
-        category: 'Accessories',
-        price: '',
-        cost: '',
-        stock: '',
-        minStock: '5',
-    });
+const EMPTY_FORM = {
+    sku: '',
+    barcode: '',
+    name: '',
+    category: 'General',
+    unit: 'pcs',
+    allowDecimal: false,
+    cost: '',
+    price: '',
+    stock: '1',
+    minStock: '5',
+};
+
+export default function AddProductModal({
+    isOpen,
+    initialSku = '',
+    currency = 'KES',
+    onClose,
+    onSave,
+}) {
+    const [form, setForm] = useState(EMPTY_FORM);
+    const nameInputRef = useRef(null);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const code = String(initialSku || '').trim();
+        setForm({
+            ...EMPTY_FORM,
+            sku: code,
+            barcode: code,
+        });
+
+        const timer = setTimeout(() => {
+            if (code && nameInputRef.current) {
+                nameInputRef.current.focus();
+            }
+        }, 80);
+
+        return () => clearTimeout(timer);
+    }, [isOpen, initialSku]);
+
+    if (!isOpen) return null;
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        if (!form.name || !form.price) return;
+        const cleanSku = String(form.sku || form.barcode || `SKU-${Date.now()}`).trim();
+        const cleanBarcode = String(form.barcode || cleanSku).trim();
+        const cleanName = form.name.trim();
+        if (!cleanName) return;
+
+        const unitLower = String(form.unit || 'pcs').trim().toLowerCase();
+        const allowDecimal = Boolean(form.allowDecimal) || ['kg', 'g', 'l'].includes(unitLower);
+
         onSave({
             id: Date.now(),
-            sku: form.sku || `SKU-${Date.now().toString().slice(-4)}`,
-            name: form.name,
-            category: form.category,
-            price: Number(form.price),
-            cost: Number(form.cost) || 0,
-            stock: Number(form.stock) || 0,
-            minStock: Number(form.minStock) || 5,
+            sku: cleanSku,
+            barcode: cleanBarcode,
+            name: cleanName,
+            category: form.category.trim() || 'General',
+            unit: form.unit.trim() || 'pcs',
+            allowDecimal,
+            cost: Number(form.cost || 0),
+            price: Number(form.price || 0),
+            stock: Number(form.stock || 0),
+            minStock: Number(form.minStock || 5),
         });
     };
 
-    const fields = [
-        { label: 'Product Name', key: 'name', type: 'text', placeholder: 'e.g. Logitech Webcam C920', required: true },
-        { label: 'SKU Code', key: 'sku', type: 'text', placeholder: 'e.g. PER-004' },
-        { label: 'Category', key: 'category', type: 'text', placeholder: 'Accessories' },
-        { label: `Cost Price (${currency})`, key: 'cost', type: 'number', placeholder: '4500' },
-        { label: `Selling Price (${currency})`, key: 'price', type: 'number', placeholder: '6200', required: true },
-        { label: 'Initial Stock', key: 'stock', type: 'number', placeholder: '15' },
-    ];
-
     return (
-        <div className="modal-backdrop">
-            <form className="modal-card" onSubmit={handleSubmit}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <h3>Add New Product</h3>
-                    <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
-                        <X size={18} />
+        <div className="modal-backdrop" onClick={onClose}>
+            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+                <div className="scanner-header">
+                    <h3>Add Product to Inventory</h3>
+                    <button type="button" className="qty-btn" onClick={onClose}>
+                        ✕
                     </button>
                 </div>
 
-                {fields.map((field) => (
-                    <div key={field.key} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                        <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>{field.label}</label>
-                        <input
-                            type={field.type}
-                            required={field.required}
-                            placeholder={field.placeholder}
-                            value={form[field.key]}
-                            onChange={(e) => setForm({ ...form, [field.key]: e.target.value })}
-                            style={{ padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none' }}
-                        />
-                    </div>
-                ))}
+                <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <label className="stock-badge" style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                        Barcode / QR Code
+                    </label>
+                    <input
+                        type="text"
+                        className="scanner-code-input"
+                        placeholder="Auto-filled on scan or enter manually"
+                        value={form.barcode}
+                        onChange={(e) => {
+                            const val = e.target.value;
+                            setForm((prev) => ({ ...prev, barcode: val, sku: val }));
+                        }}
+                    />
 
-                <button type="submit" className="checkout-btn">
-                    Save Product
-                </button>
-            </form>
+                    <label className="stock-badge" style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                        Product Name
+                    </label>
+                    <input
+                        ref={nameInputRef}
+                        type="text"
+                        className="scanner-code-input"
+                        required
+                        placeholder="e.g. Sugar (1kg) or HDMI Cable"
+                        value={form.name}
+                        onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+                    />
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                        <div>
+                            <label className="stock-badge" style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                                Category
+                            </label>
+                            <input
+                                type="text"
+                                className="scanner-code-input"
+                                style={{ width: '100%', marginTop: '4px' }}
+                                value={form.category}
+                                onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
+                            />
+                        </div>
+
+                        <div>
+                            <label className="stock-badge" style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                                Unit
+                            </label>
+                            <select
+                                className="scanner-code-input"
+                                style={{ width: '100%', marginTop: '4px' }}
+                                value={form.unit}
+                                onChange={(e) => setForm((prev) => ({ ...prev, unit: e.target.value }))}
+                            >
+                                <option value="pcs">pcs</option>
+                                <option value="kg">kg</option>
+                                <option value="g">g</option>
+                                <option value="l">l</option>
+                                <option value="pack">pack</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                        <div>
+                            <label className="stock-badge" style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                                Cost ({currency})
+                            </label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                className="scanner-code-input"
+                                style={{ width: '100%', marginTop: '4px' }}
+                                value={form.cost}
+                                onChange={(e) => setForm((prev) => ({ ...prev, cost: e.target.value }))}
+                            />
+                        </div>
+
+                        <div>
+                            <label className="stock-badge" style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                                Price ({currency})
+                            </label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                required
+                                className="scanner-code-input"
+                                style={{ width: '100%', marginTop: '4px' }}
+                                value={form.price}
+                                onChange={(e) => setForm((prev) => ({ ...prev, price: e.target.value }))}
+                            />
+                        </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                        <div>
+                            <label className="stock-badge" style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                                Opening Stock
+                            </label>
+                            <input
+                                type="number"
+                                step="0.001"
+                                min="0"
+                                required
+                                className="scanner-code-input"
+                                style={{ width: '100%', marginTop: '4px' }}
+                                value={form.stock}
+                                onChange={(e) => setForm((prev) => ({ ...prev, stock: e.target.value }))}
+                            />
+                        </div>
+
+                        <div>
+                            <label className="stock-badge" style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                                Low Stock Alert
+                            </label>
+                            <input
+                                type="number"
+                                step="0.001"
+                                min="0"
+                                className="scanner-code-input"
+                                style={{ width: '100%', marginTop: '4px' }}
+                                value={form.minStock}
+                                onChange={(e) => setForm((prev) => ({ ...prev, minStock: e.target.value }))}
+                            />
+                        </div>
+                    </div>
+
+                    <button type="submit" className="checkout-btn" style={{ marginTop: '6px' }}>
+                        Save to Inventory
+                    </button>
+                </form>
+            </div>
         </div>
     );
 }

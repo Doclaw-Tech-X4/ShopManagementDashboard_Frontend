@@ -53,10 +53,20 @@
   overflow: hidden;
   border: 1px solid var(--glass-border);
   background: rgba(241, 245, 249, 0.85);
-  min-height: 240px;
+  min-height: 220px;
   display: flex;
   flex-direction: column;
   justify-content: center;
+  align-items: center;
+  padding: 14px;
+  gap: 8px;
+}
+
+.scanner-viewport-note {
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.84rem;
+  line-height: 1.4;
 }
 
 #duka-qr-reader {
