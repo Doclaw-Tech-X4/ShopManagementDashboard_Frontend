@@ -22,7 +22,7 @@ const NAV_ITEMS = [
 ];
 
 export default function Sidebar({
-    shopName = 'DukaGlass',
+    shopName = 'Doclawtech Shop',
     activePage,
     onSelectPage,
     lowStockCount = 0,

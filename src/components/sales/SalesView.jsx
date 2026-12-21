@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Search, Eye } from 'lucide-react';
+import { Search, Eye, RotateCcw } from 'lucide-react';
 
-export default function SalesView({ salesHistory, currency, onViewReceipt }) {
+export default function SalesView({ salesHistory, currency, onViewReceipt, onRefundSale }) {
     const [search, setSearch] = useState('');
 
     const filtered = salesHistory.filter(
@@ -34,7 +34,8 @@ export default function SalesView({ salesHistory, currency, onViewReceipt }) {
                         <th style={{ padding: '12px' }}>Customer</th>
                         <th style={{ padding: '12px' }}>Payment</th>
                         <th style={{ padding: '12px' }}>Total</th>
-                        <th style={{ padding: '12px' }}>Receipt</th>
+                        <th style={{ padding: '12px' }}>Status</th>
+                        <th style={{ padding: '12px' }}>Actions</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -47,12 +48,22 @@ export default function SalesView({ salesHistory, currency, onViewReceipt }) {
                                 <span className="product-tag">{sale.paymentMethod}</span>
                             </td>
                             <td style={{ padding: '12px', fontWeight: 700 }}>
-                                {currency} {sale.total.toLocaleString()}
+                                {currency} {Number(sale.total || 0).toLocaleString()}
                             </td>
                             <td style={{ padding: '12px' }}>
+                                <span className="product-tag" style={{ color: sale.status === 'Refunded' ? 'var(--danger)' : 'inherit' }}>
+                                    {sale.status || 'Completed'}
+                                </span>
+                            </td>
+                            <td style={{ padding: '12px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                                 <button className="icon-pill-btn" onClick={() => onViewReceipt(sale)}>
                                     <Eye size={14} /> View
                                 </button>
+                                {sale.status !== 'Refunded' && onRefundSale && (
+                                    <button className="icon-pill-btn" onClick={() => onRefundSale(sale.receiptNo)} title="Refund sale">
+                                        <RotateCcw size={14} /> Refund
+                                    </button>
+                                )}
                             </td>
                         </tr>
                     ))}

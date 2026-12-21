@@ -429,6 +429,7 @@ export default function App() {
         items: (lineItems || cart).map((item) => ({
           product_id: item.id,
           qty: Number(item.qty),
+          item_discount_pct: Number(item.itemDiscountPct || 0),
           discount_pct: Number(item.itemDiscountPct || 0),
         })),
       });
@@ -443,6 +444,55 @@ export default function App() {
       }
     } catch {
       setBackendOnline(false);
+    }
+  };
+
+  const handleRefundSale = async (receiptNo) => {
+    const target = salesHistory.find((s) => s.receiptNo === receiptNo);
+    if (!target || target.status === 'Refunded') return;
+    if (!window.confirm(`Refund ${receiptNo}? This will mark it refunded and restore stock/loyalty where possible.`)) return;
+
+    // Optimistic local update (desktop/local-first)
+    setSalesHistory((prev) =>
+      prev.map((s) => (s.receiptNo === receiptNo ? { ...s, status: 'Refunded' } : s))
+    );
+    setProducts((prev) =>
+      prev.map((p) => {
+        const refundedItem = (target.items || []).find((i) => i.id === p.id);
+        if (!refundedItem) return p;
+        return { ...p, stock: Number((Number(p.stock || 0) + Number(refundedItem.qty || 0)).toFixed(3)) };
+      })
+    );
+    if (target.customerName && target.customerName !== 'Walk-in Customer') {
+      setCustomers((prev) =>
+        prev.map((c) => {
+          if (c.name !== target.customerName) return c;
+          const pointsBack = Math.max(0, Math.floor(Number(target.total || 0) / 100));
+          return {
+            ...c,
+            totalSpent: Math.max(0, Number(c.totalSpent || 0) - Number(target.total || 0)),
+            visits: Math.max(0, Number(c.visits || 0) - 1),
+            points: Math.max(0, Number(c.points || 0) - pointsBack),
+          };
+        })
+      );
+    }
+
+    try {
+      const refunded = await salesApi.refundSale(receiptNo);
+      setBackendOnline(true);
+      if (refunded?.receipt_no) {
+        setSalesHistory((prev) =>
+          prev.map((s) =>
+            s.receiptNo === receiptNo
+              ? { ...s, status: refunded.status || 'Refunded', receiptNo: refunded.receipt_no }
+              : s
+          )
+        );
+      }
+    } catch {
+      setBackendOnline(false);
+      // Keep local optimistic state; backend may be unavailable in local-first mode.
     }
   };
 
@@ -500,9 +550,7 @@ export default function App() {
     );
 
     try {
-      await inventoryApi.updateProduct(updatedProd.id, {
-        sku: updatedProd.sku,
-        barcode: updatedProd.barcode,
+      const payload = {
         name: updatedProd.name,
         category: updatedProd.category,
         unit: updatedProd.unit,
@@ -511,7 +559,10 @@ export default function App() {
         price: Number(updatedProd.price || 0),
         stock: Number(updatedProd.stock || 0),
         min_stock: Number(updatedProd.minStock ?? 5),
-      });
+      };
+      if (updatedProd.sku) payload.sku = updatedProd.sku;
+      if (updatedProd.barcode) payload.barcode = updatedProd.barcode;
+      await inventoryApi.updateProduct(updatedProd.id, payload);
       setBackendOnline(true);
     } catch {
       setBackendOnline(false);
@@ -697,6 +748,7 @@ export default function App() {
             salesHistory={salesHistory}
             currency={shopSettings.currency}
             onViewReceipt={(sale) => setReceiptData(sale)}
+            onRefundSale={handleRefundSale}
           />
         )}
 

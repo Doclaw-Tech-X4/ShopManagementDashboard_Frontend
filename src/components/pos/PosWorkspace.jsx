@@ -13,6 +13,8 @@ export default function PosWorkspace({
     heldOrders,
     onAddToCart,
     onUpdateQty,
+    onSetExactQty,
+    onUpdateItemDiscount,
     onClearCart,
     onHoldOrder,
     onResumeOrder,
@@ -52,6 +54,8 @@ export default function PosWorkspace({
                 onHoldOrder={onHoldOrder}
                 onResumeOrder={onResumeOrder}
                 onUpdateQty={onUpdateQty}
+                onSetExactQty={onSetExactQty}
+                onUpdateItemDiscount={onUpdateItemDiscount}
                 onClearCart={onClearCart}
                 paymentMethod={paymentMethod}
                 onSelectPaymentMethod={onSelectPaymentMethod}

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import AddProductModal from './AddProductModal';
+import EditProductModal from './EditProductModal';
 
 export default function InventoryView({
     products = [],
     currency = 'KES',
     onRestock,
     onAddProduct,
+    onUpdateProduct,
     onOpenScanner,
     scannedNewSku = '',
     scanNotice = '',
@@ -13,6 +15,7 @@ export default function InventoryView({
 }) {
     const [search, setSearch] = useState('');
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+    const [editingProduct, setEditingProduct] = useState(null);
 
     useEffect(() => {
         if (scannedNewSku) {
@@ -108,8 +111,8 @@ export default function InventoryView({
                                         <span className="product-tag">{product.barcode || product.sku}</span>
                                         <div className="product-title">{product.name}</div>
                                         <div className="stock-badge">
-                                            {product.category || 'General'} · Cost: {currency}{' '}
-                                            {Number(product.cost || 0).toLocaleString()} · Sell: {currency}{' '}
+                                            {product.category || 'General'} ? Cost: {currency}{' '}
+                                            {Number(product.cost || 0).toLocaleString()} ? Sell: {currency}{' '}
                                             {Number(product.price || 0).toLocaleString()}
                                         </div>
                                     </div>
@@ -132,6 +135,14 @@ export default function InventoryView({
                                         >
                                             +
                                         </button>
+                                        <button
+                                            type="button"
+                                            className="icon-pill-btn"
+                                            onClick={() => setEditingProduct(product)}
+                                            title="Edit / Restock"
+                                        >
+                                            Edit
+                                        </button>
                                     </div>
                                 </div>
                             );
@@ -148,6 +159,16 @@ export default function InventoryView({
                 onSave={(newProduct) => {
                     onAddProduct(newProduct);
                     handleCloseModal();
+                }}
+            />
+
+            <EditProductModal
+                product={editingProduct}
+                currency={currency}
+                onClose={() => setEditingProduct(null)}
+                onSaveProduct={(updatedProduct) => {
+                    if (onUpdateProduct) onUpdateProduct(updatedProduct);
+                    setEditingProduct(null);
                 }}
             />
         </section>

@@ -12,9 +12,12 @@ export default function ProductCatalog({
     currency,
 }) {
     const filteredProducts = products.filter((p) => {
+        const q = search.toLowerCase().trim();
         const matchesSearch =
-            p.name.toLowerCase().includes(search.toLowerCase()) ||
-            p.sku.toLowerCase().includes(search.toLowerCase());
+            !q ||
+            String(p.name || '').toLowerCase().includes(q) ||
+            String(p.sku || '').toLowerCase().includes(q) ||
+            String(p.barcode || '').toLowerCase().includes(q);
         const matchesCat = selectedCategory === 'All' || p.category === selectedCategory;
         return matchesSearch && matchesCat;
     });
@@ -26,7 +29,7 @@ export default function ProductCatalog({
                     <Search size={18} color="var(--text-muted)" />
                     <input
                         type="text"
-                        placeholder="Search product name or SKU..."
+                        placeholder="Search name, SKU, or barcode..."
                         value={search}
                         onChange={(e) => onSearchChange(e.target.value)}
                     />

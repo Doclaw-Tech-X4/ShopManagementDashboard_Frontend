@@ -22,3 +22,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+
+# Electron builder output
+release
+
+# Backend build artifacts copied/created during desktop packaging
+backend-dist
