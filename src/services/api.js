@@ -8,6 +8,87 @@ const API_BASE = String(
 ).replace(/\/+$/, '');
 
 let authToken = null;
+const OFFLINE_MUTATION_QUEUE_KEY = 'dukaglass_offline_mutations_v1';
+const isDesktopMode =
+    typeof window !== 'undefined' &&
+    (
+        window.desktopConfig?.mode === 'desktop' ||
+        window.desktopConfig?.apiBase ||
+        window.location.protocol === 'file:'
+    );
+
+export function getAppMode() {
+    return isDesktopMode ? 'desktop' : 'web';
+}
+
+export function isDesktopApp() {
+    return isDesktopMode;
+}
+
+function readMutationQueue() {
+    try {
+        return JSON.parse(window.localStorage.getItem(OFFLINE_MUTATION_QUEUE_KEY) || '[]');
+    } catch {
+        return [];
+    }
+}
+
+function writeMutationQueue(queue) {
+    window.localStorage.setItem(OFFLINE_MUTATION_QUEUE_KEY, JSON.stringify(queue));
+}
+
+function queueOfflineMutation(path, method, body, headers) {
+    if (body instanceof FormData) {
+        return;
+    }
+    const queue = readMutationQueue();
+    queue.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        path,
+        method,
+        body,
+        headers,
+        queuedAt: new Date().toISOString(),
+    });
+    writeMutationQueue(queue);
+}
+
+export async function syncOfflineMutations() {
+    if (isDesktopMode || !navigator.onLine) {
+        return { synced: 0, remaining: readMutationQueue().length };
+    }
+
+    const queue = readMutationQueue();
+    if (!queue.length) return { synced: 0, remaining: 0 };
+
+    let synced = 0;
+    const remaining = [];
+    for (const mutation of queue) {
+        try {
+            await request(mutation.path, {
+                method: mutation.method,
+                body: mutation.body,
+                headers: mutation.headers,
+            });
+            synced += 1;
+        } catch (error) {
+            remaining.push(mutation);
+        }
+    }
+    writeMutationQueue(remaining);
+    if (typeof window !== 'undefined' && synced > 0) {
+        window.dispatchEvent(new CustomEvent('shopmanagement-sync-complete', {
+            detail: { synced, remaining: remaining.length },
+        }));
+    }
+    return { synced, remaining: remaining.length };
+}
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => {
+        syncOfflineMutations().catch(() => {});
+    });
+}
 
 export function setAuthToken(token) {
     authToken = token || null;
@@ -28,11 +109,38 @@ async function request(path, { method = 'GET', body = null, headers = {}, token 
         finalHeaders.Authorization = `Bearer ${token}`;
     }
 
-    const response = await fetch(`${API_BASE}${path}`, {
-        method,
-        headers: finalHeaders,
-        body: body === null ? undefined : body instanceof FormData ? body : JSON.stringify(body),
-    });
+    const isMutation = method !== 'GET';
+    const isAuthRequest = path.startsWith('/api/auth/');
+    const shouldQueueOffline =
+        !isDesktopMode &&
+        isMutation &&
+        !isAuthRequest &&
+        typeof navigator !== 'undefined' &&
+        !navigator.onLine;
+
+    if (shouldQueueOffline) {
+        queueOfflineMutation(path, method, body, headers);
+        const error = new Error('Offline change queued for synchronization');
+        error.code = 'OFFLINE_MUTATION_QUEUED';
+        throw error;
+    }
+
+    let response;
+    try {
+        response = await fetch(`${API_BASE}${path}`, {
+            method,
+            headers: finalHeaders,
+            body: body === null ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+        });
+    } catch (error) {
+        if (!isDesktopMode && isMutation && !isAuthRequest) {
+            queueOfflineMutation(path, method, body, headers);
+            const offlineError = new Error('Offline change queued for synchronization');
+            offlineError.code = 'OFFLINE_MUTATION_QUEUED';
+            throw offlineError;
+        }
+        throw error;
+    }
 
     if (response.status === 204) {
         return null;
@@ -53,6 +161,10 @@ async function request(path, { method = 'GET', body = null, headers = {}, token 
 
     return data;
 }
+
+export const runtimeApi = {
+    getMode: () => request('/api/runtime'),
+};
 
 // --- Auth & Email Verification ---
 export const authApi = {

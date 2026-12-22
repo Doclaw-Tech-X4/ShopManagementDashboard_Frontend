@@ -2,12 +2,35 @@
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
 const { spawn } = require('child_process');
 
 const DEFAULT_PORT = 8765;
 let backendProcess = null;
 let backendPort = DEFAULT_PORT;
 let backendLogStream = null;
+let backendLogPath = null;
+
+function loadEnvFile(filePath) {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const idx = trimmed.indexOf('=');
+      if (idx <= 0) continue;
+      const key = trimmed.slice(0, idx).trim();
+      let value = trimmed.slice(idx + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
+      }
+      if (!(key in process.env)) process.env[key] = value;
+    }
+  } catch (_) {
+    // ignore .env parse/load errors
+  }
+}
 
 function log(...args) {
   console.log('[desktop]', ...args);
@@ -17,6 +40,23 @@ function getBackendPort() {
   const raw = process.env.SHOPMANAGEMENT_PORT;
   const n = raw ? Number(raw) : DEFAULT_PORT;
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_PORT;
+}
+
+function isPortFree(port) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once('error', () => resolve(false));
+    server.once('listening', () => server.close(() => resolve(true)));
+    server.listen(port, '127.0.0.1');
+  });
+}
+
+async function chooseBackendPort(preferred) {
+  if (await isPortFree(preferred)) return preferred;
+  for (let p = preferred + 1; p <= preferred + 20; p += 1) {
+    if (await isPortFree(p)) return p;
+  }
+  return preferred;
 }
 
 function waitForHealth(port, timeoutMs = 45000) {
@@ -86,11 +126,15 @@ async function startBackend() {
     return waitForHealth(backendPort, 10000);
   }
 
-  backendPort = getBackendPort();
+  const devBackendDir = path.resolve(__dirname, '..', '..', 'ShopManagement-backend');
+  // Load backend .env for local dev runs (packaged runs can also place .env next to exe/cwd).
+  loadEnvFile(path.join(devBackendDir, '.env'));
+  loadEnvFile(path.join(process.cwd(), '.env'));
+
+  const preferredPort = getBackendPort();
+  backendPort = await chooseBackendPort(preferredPort);
   process.env.SHOPMANAGEMENT_PORT = String(backendPort);
   process.env.SHOPMANAGEMENT_API_BASE = `http://127.0.0.1:${backendPort}`;
-
-  const devBackendDir = path.resolve(__dirname, '..', '..', 'ShopManagement-backend');
   const userDataDir = app.getPath('userData');
   const dbPath = path.join(userDataDir, 'shopmanagement_local.db');
   const backend = resolveBackend(devBackendDir);
@@ -115,6 +159,7 @@ async function startBackend() {
 
   fs.mkdirSync(userDataDir, { recursive: true });
   const logPath = path.join(userDataDir, 'backend.log');
+  backendLogPath = logPath;
   closeLogStream();
   backendLogStream = fs.createWriteStream(logPath, { flags: 'a' });
   backendLogStream.write(`\n--- Start ${new Date().toISOString()} (${backend.command}) port=${backendPort} ---\n`);
@@ -225,9 +270,10 @@ if (!gotLock) {
       await startBackend();
     } catch (err) {
       log('Backend startup failed:', err);
+      const logHint = backendLogPath ? `\n\nLog file: ${backendLogPath}` : '';
       dialog.showErrorBox(
         'Backend failed to start',
-        `The local backend could not be started.\n\n${err.message}\n\nMake sure the backend is built (desktop packaging) or Python dependencies are installed (dev mode).`
+        `The local backend could not be started.\n\n${err.message}${logHint}\n\nMake sure the backend is built (desktop packaging) or Python dependencies are installed (dev mode).`
       );
     }
 

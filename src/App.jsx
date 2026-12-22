@@ -16,6 +16,8 @@ import ReportsView from './components/reports/ReportsView';
 import SettingsView from './components/settings/SettingsView';
 import ReceiptModal from './components/modals/ReceiptModal';
 import ScannerModal from './components/modals/ScannerModal';
+import StaffView from './components/staff/StaffView';
+import SuppliersView from './components/suppliers/SuppliersView';
 import {
   customersApi,
   inventoryApi,
@@ -24,6 +26,9 @@ import {
   salesApi,
   setAuthToken,
   settingsApi,
+  staffApi,
+  suppliersApi,
+  syncOfflineMutations,
 } from './services/api';
 
 const INITIAL_AUTH_USERS = [
@@ -55,6 +60,14 @@ export default function App() {
   const [salesHistory, setSalesHistory] = useLocalStorageState('dukaglass_sales_v1', []);
   const [customers, setCustomers] = useLocalStorageState('dukaglass_customers_v1', []);
   const [expenses, setExpenses] = useLocalStorageState('dukaglass_expenses_v1', []);
+  const [suppliers, setSuppliers] = useLocalStorageState('dukaglass_suppliers_v1', []);
+  const [purchaseOrders, setPurchaseOrders] = useLocalStorageState('dukaglass_purchase_orders_v1', []);
+  const [permissions, setPermissions] = useLocalStorageState('dukaglass_permissions_v1', {
+    canApplyDiscounts: true,
+    canRefundSales: false,
+    canViewReports: false,
+  });
+  const [shiftLogs, setShiftLogs] = useLocalStorageState('dukaglass_shift_logs_v1', []);
 
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [discountPercent, setDiscountPercent] = useState(0);
@@ -68,6 +81,7 @@ export default function App() {
   const [scannedNewSku, setScannedNewSku] = useState('');
   const [scanNotice, setScanNotice] = useState('');
   const [backendOnline, setBackendOnline] = useState(false);
+  const [syncRevision, setSyncRevision] = useState(0);
 
   useEffect(() => {
     if (activeUser?.token) {
@@ -76,22 +90,37 @@ export default function App() {
   }, [activeUser]);
 
   useEffect(() => {
+    if (navigator.onLine) {
+      syncOfflineMutations().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleSyncComplete = () => setSyncRevision((revision) => revision + 1);
+    window.addEventListener('shopmanagement-sync-complete', handleSyncComplete);
+    return () => window.removeEventListener('shopmanagement-sync-complete', handleSyncComplete);
+  }, []);
+
+  useEffect(() => {
     if (!activeUser) return;
     let active = true;
 
     async function hydrateFromBackend() {
       try {
-        const [prods, sales, custs, exps, cfg] = await Promise.allSettled([
+        const [prods, sales, custs, exps, cfg, sups, posRes, shiftsRes] = await Promise.allSettled([
           inventoryApi.listProducts(),
           salesApi.listSales(),
           customersApi.listCustomers(),
           reportsApi.listExpenses(),
           settingsApi.getSettings(),
+          suppliersApi.listSuppliers(),
+          suppliersApi.listPurchaseOrders(),
+          staffApi.listShifts(),
         ]);
 
         if (!active) return;
 
-        const anySucceeded = [prods, sales, custs, exps, cfg].some(
+        const anySucceeded = [prods, sales, custs, exps, cfg, sups, posRes, shiftsRes].some(
           (r) => r.status === 'fulfilled'
         );
         setBackendOnline(anySucceeded);
@@ -115,6 +144,7 @@ export default function App() {
               receiptNo: s.receipt_no,
               date: new Date(s.created_at).toLocaleString(),
               createdAt: s.created_at,
+              customerId: s.customer_id ?? null,
               customerName: s.customer_name,
               items: (s.items || []).map((i) => ({
                 id: i.product_id,
@@ -140,6 +170,7 @@ export default function App() {
           setCustomers(
             custs.value.map((c) => ({
               ...c,
+              email: c.email || '',
               totalSpent: Number(c.total_spent ?? c.totalSpent ?? 0),
               visits: Number(c.visits ?? 0),
               points: Number(c.points ?? 0),
@@ -168,6 +199,39 @@ export default function App() {
             receiptFooter: cfg.value.receipt_footer || prev.receiptFooter,
           }));
         }
+
+        if (sups.status === 'fulfilled' && Array.isArray(sups.value)) {
+          setSuppliers(sups.value.map((x) => ({ id: x.id, name: x.name, contact: x.contact || '', category: x.category || 'General' })));
+        }
+        if (posRes.status === 'fulfilled' && Array.isArray(posRes.value)) {
+          const supplierNameById = new Map((sups.status === 'fulfilled' && Array.isArray(sups.value) ? sups.value : []).map((sv) => [String(sv.id), sv.name]));
+          const productNameById = new Map((prods.status === 'fulfilled' && Array.isArray(prods.value) ? prods.value : []).map((pv) => [String(pv.id), pv.name]));
+          setPurchaseOrders(posRes.value.map((x) => ({
+            id: x.po_number || x.id,
+            backendId: x.id,
+            supplierId: x.supplier_id,
+            supplierName: supplierNameById.get(String(x.supplier_id)) || `Supplier #${x.supplier_id}`,
+            productId: x.product_id,
+            productName: productNameById.get(String(x.product_id)) || `Product #${x.product_id}`,
+            qty: Number(x.qty || 0),
+            unitCost: Number(x.unit_cost || 0),
+            batchCode: x.batch_code || '',
+            expiryDate: x.expiry_date || 'N/A',
+            status: x.status,
+            createdAt: x.created_at ? new Date(x.created_at).toLocaleDateString() : '',
+          })));
+        }
+        if (shiftsRes.status === 'fulfilled' && Array.isArray(shiftsRes.value)) {
+          setShiftLogs(shiftsRes.value.map((x) => ({
+            id: x.id,
+            staffName: x.staff_name,
+            openingCash: Number(x.opening_cash || 0),
+            closingCash: x.closing_cash == null ? null : Number(x.closing_cash),
+            status: x.status,
+            openedAt: x.opened_at ? new Date(x.opened_at).toLocaleString() : '',
+            closedAt: x.closed_at ? new Date(x.closed_at).toLocaleString() : null,
+          })));
+        }
       } catch {
         if (active) setBackendOnline(false);
       }
@@ -177,7 +241,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [activeUser, setProducts, setSalesHistory, setCustomers, setExpenses, setShopSettings]);
+  }, [activeUser, syncRevision, setProducts, setSalesHistory, setCustomers, setExpenses, setShopSettings]);
 
   const handleRegisterAccount = (newUser) => {
     const record = { ...newUser, resetToken: '' };
@@ -186,16 +250,35 @@ export default function App() {
     return record;
   };
 
-  const handleConfirmEmail = (targetEmail, code) => {
+  const handleConfirmEmail = (targetEmail, code, confirmedByServer = false) => {
+    const cleanEmail = String(targetEmail || '').trim().toLowerCase();
+    const cleanCode = String(code || '').trim();
+
+    // Backend confirmation may not use the local demo code; trust server success.
+    if (confirmedByServer) {
+      let found = false;
+      setAuthUsers((prev) =>
+        prev.map((u) => {
+          if (u.email.toLowerCase() !== cleanEmail) return u;
+          found = true;
+          return { ...u, emailConfirmed: true, confirmationCode: u.confirmationCode || cleanCode };
+        })
+      );
+      if (pendingConfirmEmail.toLowerCase() === cleanEmail) {
+        setPendingConfirmEmail('');
+      }
+      return true;
+    }
+
     const matched = authUsers.find(
-      (u) => u.email.toLowerCase() === targetEmail.toLowerCase() && u.confirmationCode === code
+      (u) => u.email.toLowerCase() === cleanEmail && normalizeCode(u.confirmationCode) === cleanCode
     );
     if (!matched) return false;
 
     setAuthUsers((prev) =>
       prev.map((u) => (u.id === matched.id ? { ...u, emailConfirmed: true } : u))
     );
-    if (pendingConfirmEmail.toLowerCase() === targetEmail.toLowerCase()) {
+    if (pendingConfirmEmail.toLowerCase() === cleanEmail) {
       setPendingConfirmEmail('');
     }
     return true;
@@ -231,7 +314,21 @@ export default function App() {
         shopName={shopSettings.shopName}
         users={authUsers}
         pendingConfirmationEmail={pendingConfirmEmail}
-        onLoginSuccess={(user) => setActiveUser(user)}
+        onLoginSuccess={(user) => {
+          setAuthUsers((prev) => {
+            const cleanEmail = String(user.email || '').toLowerCase();
+            const matched = prev.find((entry) => entry.email.toLowerCase() === cleanEmail);
+            if (matched) {
+              return prev.map((entry) => (
+                entry.email.toLowerCase() === cleanEmail
+                  ? { ...entry, ...user, emailConfirmed: true }
+                  : entry
+              ));
+            }
+            return [...prev, { ...user, emailConfirmed: true, resetToken: '' }];
+          });
+          setActiveUser(user);
+        }}
         onRegisterAccount={handleRegisterAccount}
         onConfirmEmail={handleConfirmEmail}
         onRequestPasswordReset={handleRequestPasswordReset}
@@ -380,6 +477,7 @@ export default function App() {
       receiptNo: `RCP-${Math.floor(100000 + Math.random() * 900000)}`,
       date: now.toLocaleString(),
       createdAt: now.toISOString(),
+      customerId: linkedCustomer?.id ?? null,
       customerName: linkedCustomer ? linkedCustomer.name : 'Walk-in Customer',
       items: lineItems ? [...lineItems] : [...cart],
       subtotal,
@@ -438,7 +536,7 @@ export default function App() {
         setReceiptData((prev) => (prev ? { ...prev, receiptNo: createdSale.receipt_no } : prev));
         setSalesHistory((prev) =>
           prev.map((s) =>
-            s.receiptNo === saleRecord.receiptNo ? { ...s, receiptNo: createdSale.receipt_no } : s
+            s.receiptNo === saleRecord.receiptNo ? { ...s, receiptNo: createdSale.receipt_no, customerId: createdSale.customer_id ?? s.customerId, status: createdSale.status || s.status } : s
           )
         );
       }
@@ -458,15 +556,15 @@ export default function App() {
     );
     setProducts((prev) =>
       prev.map((p) => {
-        const refundedItem = (target.items || []).find((i) => i.id === p.id);
+        const refundedItem = (target.items || []).find((i) => String(i.id) === String(p.id));
         if (!refundedItem) return p;
         return { ...p, stock: Number((Number(p.stock || 0) + Number(refundedItem.qty || 0)).toFixed(3)) };
       })
     );
-    if (target.customerName && target.customerName !== 'Walk-in Customer') {
+    if (target.customerId != null) {
       setCustomers((prev) =>
         prev.map((c) => {
-          if (c.name !== target.customerName) return c;
+          if (String(c.id) !== String(target.customerId)) return c;
           const pointsBack = Math.max(0, Math.floor(Number(target.total || 0) / 100));
           return {
             ...c,
@@ -481,18 +579,23 @@ export default function App() {
     try {
       const refunded = await salesApi.refundSale(receiptNo);
       setBackendOnline(true);
-      if (refunded?.receipt_no) {
+      if (refunded) {
         setSalesHistory((prev) =>
           prev.map((s) =>
             s.receiptNo === receiptNo
-              ? { ...s, status: refunded.status || 'Refunded', receiptNo: refunded.receipt_no }
+              ? {
+                  ...s,
+                  status: refunded.status || 'Refunded',
+                  receiptNo: refunded.receipt_no || s.receiptNo,
+                  total: Number(refunded.total ?? s.total),
+                }
               : s
           )
         );
       }
-    } catch {
+    } catch (err) {
       setBackendOnline(false);
-      // Keep local optimistic state; backend may be unavailable in local-first mode.
+      window.alert(`Refund saved locally, but backend sync failed: ${err?.message || 'Unknown error'}`);
     }
   };
 
@@ -648,10 +751,10 @@ export default function App() {
 
   const handleExportCSV = () => {
     const headers = ['Receipt No,Date,Customer,Payment Method,Subtotal,Tax,Total,Gross Profit,Status'];
-    const rows = salesHistory.map(
-      (s) =>
-        `"${s.receiptNo}","${s.date}","${s.customerName}","${s.paymentMethod}",${s.subtotal},${s.tax},${s.total},${s.profit},"${s.status || 'Completed'}"`
-    );
+    const rows = salesHistory.map((s) => {
+      const cells = [s.receiptNo, s.date, s.customerName, s.paymentMethod, s.subtotal, s.tax, s.total, s.profit, s.status || 'Completed'];
+      return cells.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
+    });
     const blob = new Blob([headers.concat(rows).join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -680,7 +783,7 @@ export default function App() {
           lowStockCount={lowStockCount}
           currentStaff={currentStaff}
           backendOnline={backendOnline}
-          onLock={() => setActiveUser(null)}
+          onLock={() => { setAuthToken(''); setActiveUser(null); }}
         />
 
         {activePage === 'pos' && (
@@ -757,6 +860,134 @@ export default function App() {
             customers={customers}
             currency={shopSettings.currency}
             onAddCustomer={handleAddCustomer}
+          />
+        )}
+
+        {activePage === 'suppliers' && (
+          <SuppliersView
+            suppliers={suppliers}
+            purchaseOrders={purchaseOrders}
+            batches={[]}
+            products={products}
+            currency={shopSettings.currency}
+            onCreatePO={async (po) => {
+              setPurchaseOrders((prev) => [po, ...prev]);
+              try {
+                const supplierId = Number(po.supplierId);
+                const productId = Number(po.productId);
+                if (Number.isFinite(supplierId) && Number.isFinite(productId)) {
+                  await suppliersApi.createPurchaseOrder({
+                    supplier_id: supplierId,
+                    product_id: productId,
+                    qty: Number(po.qty || 0),
+                    unit_cost: Number(po.unitCost || 0),
+                    batch_code: po.batchCode || null,
+                    expiry_date: po.expiryDate && po.expiryDate !== 'N/A' ? po.expiryDate : null,
+                  });
+                  const [freshPOs, freshProducts] = await Promise.all([suppliersApi.listPurchaseOrders(), inventoryApi.listProducts()]);
+                  setPurchaseOrders((freshPOs || []).map((x) => ({
+                    id: x.po_number || x.id,
+                    backendId: x.id,
+                    supplierId: x.supplier_id,
+                    supplierName: suppliers.find((s) => String(s.id) === String(x.supplier_id))?.name || `Supplier #${x.supplier_id}`,
+                    productId: x.product_id,
+                    productName: products.find((p) => String(p.id) === String(x.product_id))?.name || `Product #${x.product_id}`,
+                    qty: Number(x.qty || 0),
+                    unitCost: Number(x.unit_cost || 0),
+                    batchCode: x.batch_code || '',
+                    expiryDate: x.expiry_date || 'N/A',
+                    status: x.status,
+                    createdAt: x.created_at ? new Date(x.created_at).toLocaleDateString() : '',
+                  })));
+                  setProducts((freshProducts || []).map((p) => ({ ...p, barcode: p.barcode || p.sku || '', cost: Number(p.cost), price: Number(p.price), stock: Number(p.stock), minStock: Number(p.min_stock ?? p.minStock ?? 5) })));
+                  setBackendOnline(true);
+                }
+              } catch { setBackendOnline(false); }
+            }}
+            onReceivePO={async (poId) => {
+              const target = purchaseOrders.find((p) => String(p.id) === String(poId));
+              setPurchaseOrders((prev) => prev.map((p) => (String(p.id) === String(poId) ? { ...p, status: 'Received' } : p)));
+              try {
+                const backendId = target?.backendId ?? (Number.isFinite(Number(poId)) ? Number(poId) : null);
+                if (backendId != null) {
+                  await suppliersApi.receivePurchaseOrder(backendId);
+                  const freshProducts = await inventoryApi.listProducts();
+                  setProducts((freshProducts || []).map((p) => ({ ...p, barcode: p.barcode || p.sku || '', cost: Number(p.cost), price: Number(p.price), stock: Number(p.stock), minStock: Number(p.min_stock ?? p.minStock ?? 5) })));
+                }
+                setBackendOnline(true);
+              } catch { setBackendOnline(false); }
+            }}
+            onAddSupplier={async (supplier) => {
+              setSuppliers((prev) => [supplier, ...prev]);
+              try {
+                const saved = await suppliersApi.createSupplier({ name: supplier.name, contact: supplier.contact || 'N/A', category: supplier.category || 'General' });
+                if (saved?.id) setSuppliers((prev) => prev.map((s) => (s.id === supplier.id ? { ...s, id: saved.id } : s)));
+                setBackendOnline(true);
+              } catch { setBackendOnline(false); }
+            }}
+          />
+        )}
+
+        {activePage === 'staff' && (
+          <StaffView
+            staffAccounts={authUsers.map((u) => ({ id: u.id, name: u.name, role: u.role, pin: '****' }))}
+            permissions={permissions}
+            shiftLogs={shiftLogs}
+            currentStaff={currentStaff}
+            currency={shopSettings.currency}
+            onAddStaff={(staff) => {
+              const localUser = { id: staff.id, name: staff.name, email: `${String(staff.name).toLowerCase().replace(/[^a-z0-9]+/g,'.')}@local.pos`, password: 'password123', role: staff.role, emailConfirmed: true, confirmationCode: '482910', resetToken: '' };
+              setAuthUsers((prev) => [...prev, localUser]);
+            }}
+            onTogglePermission={(key) => setPermissions((prev) => ({ ...prev, [key]: !prev[key] }))}
+            onOpenShift={async (staffName, openingCash) => {
+              const tempId = `local-${Date.now()}`;
+              const local = { id: tempId, staffName, openingCash, closingCash: null, status: 'Open', openedAt: new Date().toLocaleString(), closedAt: null };
+              setShiftLogs((prev) => [local, ...prev]);
+              try {
+                const created = await staffApi.openShift({ staff_name: staffName, opening_cash: Number(openingCash || 0) });
+                setShiftLogs((prev) => prev.map((shift) => (
+                  String(shift.id) === tempId
+                    ? {
+                        id: created.id,
+                        staffName: created.staff_name,
+                        openingCash: Number(created.opening_cash || 0),
+                        closingCash: created.closing_cash == null ? null : Number(created.closing_cash),
+                        status: created.status,
+                        openedAt: created.opened_at ? new Date(created.opened_at).toLocaleString() : local.openedAt,
+                        closedAt: created.closed_at ? new Date(created.closed_at).toLocaleString() : null,
+                      }
+                    : shift
+                )));
+                setBackendOnline(true);
+              } catch {
+                setBackendOnline(false);
+              }
+            }}
+            onCloseShift={async (shiftId, closingCash) => {
+              try {
+                const numericId = Number(shiftId);
+                if (String(shiftId).startsWith('local-')) return;
+                if (!Number.isSafeInteger(numericId) || numericId <= 0 || String(numericId).length >= 13) return;
+                const closed = await staffApi.closeShift(numericId, { closing_cash: Number(closingCash || 0) });
+                setShiftLogs((prev) => prev.map((shift) => (
+                  String(shift.id) === String(shiftId)
+                    ? {
+                        id: closed.id,
+                        staffName: closed.staff_name,
+                        openingCash: Number(closed.opening_cash || 0),
+                        closingCash: closed.closing_cash == null ? null : Number(closed.closing_cash),
+                        status: closed.status,
+                        openedAt: closed.opened_at ? new Date(closed.opened_at).toLocaleString() : shift.openedAt,
+                        closedAt: closed.closed_at ? new Date(closed.closed_at).toLocaleString() : null,
+                      }
+                    : shift
+                )));
+                setBackendOnline(true);
+              } catch {
+                setBackendOnline(false);
+              }
+            }}
           />
         )}
 

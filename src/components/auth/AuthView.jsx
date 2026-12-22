@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Store, MailCheck, KeyRound, LogIn, ArrowLeft } from 'lucide-react';
 import AmbientBackground from '../layout/AmbientBackground';
-import { authApi, setAuthToken } from '../../services/api';
+import { authApi, isDesktopApp, setAuthToken } from '../../services/api';
 import './AuthView.css';
 
 export default function AuthView({
@@ -49,8 +49,9 @@ export default function AuthView({
                     role: res.user.role,
                     emailConfirmed: res.user.email_confirmed,
                     token: res.access_token,
+                    password,
                 }
-                : { name: cleanEmail.split('@')[0], email: cleanEmail, role: 'Admin', emailConfirmed: true };
+                : { name: cleanEmail.split('@')[0], email: cleanEmail, role: 'Admin', emailConfirmed: true, token: res.access_token, password };
 
             onLoginSuccess(userObj);
             return;
@@ -120,26 +121,12 @@ export default function AuthView({
                 text: res.message || `Confirmation code sent to ${cleanEmail}.`,
             });
         } catch (apiErr) {
-            const exists = users.some((u) => u.email.toLowerCase() === cleanEmail);
-            if (exists) {
-                setStatus({ type: 'error', text: 'An account with this email already exists.' });
-            } else {
-                const created = onRegisterAccount({
-                    id: Date.now(),
-                    name: name.trim(),
-                    email: cleanEmail,
-                    password,
-                    role: 'Admin',
-                    emailConfirmed: false,
-                    confirmationCode: '482910',
-                });
-                setEmail(created.email);
-                setMode('confirm');
-                setStatus({
-                    type: 'info',
-                    text: `Offline mode: confirmation code generated for ${created.email}. (Demo code: 482910)`,
-                });
-            }
+            setStatus({
+                type: 'error',
+                text: isDesktopApp()
+                    ? 'Supabase is unavailable. Connect to the internet to create and verify a desktop account.'
+                    : (apiErr.message || 'Account creation requires an internet connection.'),
+            });
         } finally {
             setSubmitting(false);
         }
@@ -165,17 +152,10 @@ export default function AuthView({
             setMode('login');
             setStatus({ type: 'success', text: res.message || 'Email confirmed. You can now sign in.' });
         } catch (apiErr) {
-            const ok = onConfirmEmail(targetEmail, otpCode.trim(), false);
-            if (!ok) {
-                setStatus({
-                    type: 'error',
-                    text: apiErr.message || 'Invalid confirmation code. Use 482910 in offline mode.',
-                });
-            } else {
-                setOtpCode('');
-                setMode('login');
-                setStatus({ type: 'success', text: 'Email confirmed. You can now sign in.' });
-            }
+            setStatus({
+                type: 'error',
+                text: apiErr.message || 'Email confirmation requires Supabase and an internet connection.',
+            });
         } finally {
             setSubmitting(false);
         }
@@ -194,13 +174,10 @@ export default function AuthView({
                 type: 'info',
                 text: res.message || `Password reset instructions sent to ${cleanEmail}.`,
             });
-        } catch {
-            const token = onRequestPasswordReset(cleanEmail);
-            setResetToken(token);
-            setMode('reset');
+        } catch (apiErr) {
             setStatus({
-                type: 'info',
-                text: `Offline mode: reset token issued for ${cleanEmail}. (Demo token: ${token})`,
+                type: 'error',
+                text: apiErr.message || 'Password reset requires Supabase and an internet connection.',
             });
         } finally {
             setSubmitting(false);
@@ -232,16 +209,10 @@ export default function AuthView({
             setMode('login');
             setStatus({ type: 'success', text: 'Password updated. Sign in with your new password.' });
         } catch (apiErr) {
-            const ok = onResetPassword(email.trim().toLowerCase(), resetToken.trim(), password);
-            if (!ok) {
-                setStatus({ type: 'error', text: apiErr.message || 'Invalid email or reset token.' });
-            } else {
-                setPassword('');
-                setConfirmPassword('');
-                setResetToken('');
-                setMode('login');
-                setStatus({ type: 'success', text: 'Password updated. Sign in with your new password.' });
-            }
+            setStatus({
+                type: 'error',
+                text: apiErr.message || 'Password reset requires Supabase and an internet connection.',
+            });
         } finally {
             setSubmitting(false);
         }

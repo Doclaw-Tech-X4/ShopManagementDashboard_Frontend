@@ -17,6 +17,8 @@ const NAV_ITEMS = [
     { id: 'inventory', label: 'Inventory', icon: Package },
     { id: 'sales', label: 'Sales History', icon: Receipt },
     { id: 'customers', label: 'Customers', icon: Users },
+    { id: 'suppliers', label: 'Suppliers & POs', icon: Store },
+    { id: 'staff', label: 'Staff & Shifts', icon: Lock },
     { id: 'reports', label: 'Reports & P&L', icon: BarChart3 },
     { id: 'settings', label: 'Settings', icon: Settings },
 ];
