@@ -8,6 +8,9 @@ const API_BASE = String(
 ).replace(/\/+$/, '');
 
 let authToken = null;
+let onlineAuthToken = null;
+let offlineAuthToken = null;
+let authOwnerId = null;
 const OFFLINE_MUTATION_QUEUE_KEY = 'dukaglass_offline_mutations_v1';
 const isDesktopMode =
     typeof window !== 'undefined' &&
@@ -25,40 +28,46 @@ export function isDesktopApp() {
     return isDesktopMode;
 }
 
-function readMutationQueue() {
+function queueKey(ownerId) {
+    return `${OFFLINE_MUTATION_QUEUE_KEY}:${encodeURIComponent(ownerId || 'unassigned')}`;
+}
+
+function readMutationQueue(ownerId) {
     try {
-        return JSON.parse(window.localStorage.getItem(OFFLINE_MUTATION_QUEUE_KEY) || '[]');
+        return JSON.parse(window.localStorage.getItem(queueKey(ownerId)) || '[]');
     } catch {
         return [];
     }
 }
 
-function writeMutationQueue(queue) {
-    window.localStorage.setItem(OFFLINE_MUTATION_QUEUE_KEY, JSON.stringify(queue));
+function writeMutationQueue(ownerId, queue) {
+    window.localStorage.setItem(queueKey(ownerId), JSON.stringify(queue));
 }
 
-function queueOfflineMutation(path, method, body, headers) {
-    if (body instanceof FormData) {
+function queueOfflineMutation(path, method, body, headers, token) {
+    if (body instanceof FormData || !authOwnerId) {
         return;
     }
-    const queue = readMutationQueue();
+    const queue = readMutationQueue(authOwnerId);
     queue.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
         path,
         method,
         body,
         headers,
+        token,
         queuedAt: new Date().toISOString(),
     });
-    writeMutationQueue(queue);
+    writeMutationQueue(authOwnerId, queue);
 }
 
 export async function syncOfflineMutations() {
     if (isDesktopMode || !navigator.onLine) {
-        return { synced: 0, remaining: readMutationQueue().length };
+        return { synced: 0, remaining: authOwnerId ? readMutationQueue(authOwnerId).length : 0 };
     }
 
-    const queue = readMutationQueue();
+    if (!authOwnerId) return { synced: 0, remaining: 0 };
+    const queue = readMutationQueue(authOwnerId);
     if (!queue.length) return { synced: 0, remaining: 0 };
 
     let synced = 0;
@@ -69,13 +78,14 @@ export async function syncOfflineMutations() {
                 method: mutation.method,
                 body: mutation.body,
                 headers: mutation.headers,
+                token: authToken || mutation.token,
             });
             synced += 1;
-        } catch (error) {
+        } catch {
             remaining.push(mutation);
         }
     }
-    writeMutationQueue(remaining);
+    writeMutationQueue(authOwnerId, remaining);
     if (typeof window !== 'undefined' && synced > 0) {
         window.dispatchEvent(new CustomEvent('shopmanagement-sync-complete', {
             detail: { synced, remaining: remaining.length },
@@ -85,13 +95,43 @@ export async function syncOfflineMutations() {
 }
 
 if (typeof window !== 'undefined') {
+    window.addEventListener('offline', () => {
+        if (isDesktopMode && offlineAuthToken) authToken = offlineAuthToken;
+    });
     window.addEventListener('online', () => {
+        if (isDesktopMode && onlineAuthToken) authToken = onlineAuthToken;
         syncOfflineMutations().catch(() => {});
     });
 }
 
-export function setAuthToken(token) {
-    authToken = token || null;
+export function setAuthToken(token, ownerId = null, localOfflineToken = null) {
+    if (!token) {
+        authToken = null;
+        onlineAuthToken = null;
+        offlineAuthToken = null;
+    } else if (token.startsWith('offline.')) {
+        authToken = token;
+        onlineAuthToken = null;
+        offlineAuthToken = token;
+    } else {
+        onlineAuthToken = token;
+        offlineAuthToken = localOfflineToken || null;
+        authToken = isDesktopMode &&
+            typeof navigator !== 'undefined' &&
+            !navigator.onLine &&
+            offlineAuthToken
+            ? offlineAuthToken
+            : token;
+    }
+    authOwnerId = ownerId ? String(ownerId) : null;
+    if (
+        !isDesktopMode &&
+        authOwnerId &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine
+    ) {
+        syncOfflineMutations().catch(() => {});
+    }
 }
 
 export function getAuthToken() {
@@ -119,27 +159,40 @@ async function request(path, { method = 'GET', body = null, headers = {}, token 
         !navigator.onLine;
 
     if (shouldQueueOffline) {
-        queueOfflineMutation(path, method, body, headers);
+        queueOfflineMutation(path, method, body, headers, token);
         const error = new Error('Offline change queued for synchronization');
         error.code = 'OFFLINE_MUTATION_QUEUED';
         throw error;
     }
 
     let response;
-    try {
-        response = await fetch(`${API_BASE}${path}`, {
+    const fetchOptions = (accessToken) => {
+        const requestHeaders = { ...finalHeaders };
+        if (accessToken) requestHeaders.Authorization = `Bearer ${accessToken}`;
+        return {
             method,
-            headers: finalHeaders,
+            headers: requestHeaders,
             body: body === null ? undefined : body instanceof FormData ? body : JSON.stringify(body),
-        });
+        };
+    };
+    try {
+        response = await fetch(`${API_BASE}${path}`, fetchOptions(token));
     } catch (error) {
         if (!isDesktopMode && isMutation && !isAuthRequest) {
-            queueOfflineMutation(path, method, body, headers);
+            queueOfflineMutation(path, method, body, headers, token);
             const offlineError = new Error('Offline change queued for synchronization');
             offlineError.code = 'OFFLINE_MUTATION_QUEUED';
             throw offlineError;
         }
         throw error;
+    }
+    if (
+        isDesktopMode &&
+        response.status === 401 &&
+        offlineAuthToken &&
+        token !== offlineAuthToken
+    ) {
+        response = await fetch(`${API_BASE}${path}`, fetchOptions(offlineAuthToken));
     }
 
     if (response.status === 204) {

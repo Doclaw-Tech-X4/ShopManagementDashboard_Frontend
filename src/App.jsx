@@ -31,48 +31,43 @@ import {
   syncOfflineMutations,
 } from './services/api';
 
-const INITIAL_AUTH_USERS = [
-  {
-    id: 1,
-    name: 'Lawrence Ouma',
-    email: 'admin@dukaglass.co.ke',
-    password: 'password123',
-    role: 'Admin',
-    emailConfirmed: true,
-    confirmationCode: '482910',
-    resetToken: '',
-  },
-];
-
 function normalizeCode(raw) {
   return String(raw || '').trim();
 }
 
+const INITIAL_PERMISSIONS = {
+  canApplyDiscounts: true,
+  canRefundSales: false,
+  canViewReports: false,
+};
+
 export default function App() {
-  const [authUsers, setAuthUsers] = useLocalStorageState('dukaglass_auth_users_v1', INITIAL_AUTH_USERS);
   const [activeUser, setActiveUser] = useLocalStorageState('dukaglass_active_user_v1', null);
   const [pendingConfirmEmail, setPendingConfirmEmail] = useLocalStorageState('dukaglass_pending_confirm_v1', '');
+  const ownerKey = String(
+    activeUser?.ownerId || activeUser?.auth_user_id || activeUser?.email || activeUser?.id || 'guest'
+  );
 
-  const [activePage, setActivePage] = useLocalStorageState('dukaglass_active_page_v1', 'pos');
-  const [shopSettings, setShopSettings] = useLocalStorageState('dukaglass_settings_v1', INITIAL_SHOP_SETTINGS);
+  const [authUsers, setAuthUsers] = useLocalStorageState(`dukaglass_auth_users_v1:${ownerKey}`, []);
+  const [activePage, setActivePage] = useLocalStorageState(`dukaglass_active_page_v1:${ownerKey}`, 'pos');
+  const [shopSettings, setShopSettings] = useLocalStorageState(`dukaglass_settings_v1:${ownerKey}`, INITIAL_SHOP_SETTINGS);
 
-  const [products, setProducts] = useLocalStorageState('dukaglass_products_v1', []);
-  const [salesHistory, setSalesHistory] = useLocalStorageState('dukaglass_sales_v1', []);
-  const [customers, setCustomers] = useLocalStorageState('dukaglass_customers_v1', []);
-  const [expenses, setExpenses] = useLocalStorageState('dukaglass_expenses_v1', []);
-  const [suppliers, setSuppliers] = useLocalStorageState('dukaglass_suppliers_v1', []);
-  const [purchaseOrders, setPurchaseOrders] = useLocalStorageState('dukaglass_purchase_orders_v1', []);
-  const [permissions, setPermissions] = useLocalStorageState('dukaglass_permissions_v1', {
-    canApplyDiscounts: true,
-    canRefundSales: false,
-    canViewReports: false,
-  });
-  const [shiftLogs, setShiftLogs] = useLocalStorageState('dukaglass_shift_logs_v1', []);
+  const [products, setProducts] = useLocalStorageState(`dukaglass_products_v1:${ownerKey}`, []);
+  const [salesHistory, setSalesHistory] = useLocalStorageState(`dukaglass_sales_v1:${ownerKey}`, []);
+  const [customers, setCustomers] = useLocalStorageState(`dukaglass_customers_v1:${ownerKey}`, []);
+  const [expenses, setExpenses] = useLocalStorageState(`dukaglass_expenses_v1:${ownerKey}`, []);
+  const [suppliers, setSuppliers] = useLocalStorageState(`dukaglass_suppliers_v1:${ownerKey}`, []);
+  const [purchaseOrders, setPurchaseOrders] = useLocalStorageState(`dukaglass_purchase_orders_v1:${ownerKey}`, []);
+  const [permissions, setPermissions] = useLocalStorageState(
+    `dukaglass_permissions_v1:${ownerKey}`,
+    INITIAL_PERMISSIONS
+  );
+  const [shiftLogs, setShiftLogs] = useLocalStorageState(`dukaglass_shift_logs_v1:${ownerKey}`, []);
 
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [discountPercent, setDiscountPercent] = useState(0);
-  const [cart, setCart] = useLocalStorageState('dukaglass_cart_v1', []);
-  const [heldOrders, setHeldOrders] = useLocalStorageState('dukaglass_held_orders_v1', []);
+  const [cart, setCart] = useLocalStorageState(`dukaglass_cart_v1:${ownerKey}`, []);
+  const [heldOrders, setHeldOrders] = useLocalStorageState(`dukaglass_held_orders_v1:${ownerKey}`, []);
   const [paymentMethod, setPaymentMethod] = useState('M-Pesa');
   const [receiptData, setReceiptData] = useState(null);
 
@@ -85,9 +80,28 @@ export default function App() {
 
   useEffect(() => {
     if (activeUser?.token) {
-      setAuthToken(activeUser.token);
+      setAuthToken(
+        activeUser.token,
+        activeUser.ownerId || activeUser.email,
+        activeUser.offlineToken
+      );
+    } else {
+      setAuthToken('', null);
     }
   }, [activeUser]);
+
+  useEffect(() => {
+    window.localStorage.removeItem('dukaglass_auth_users_v1');
+  }, []);
+
+  useEffect(() => {
+    if (!activeUser || (!activeUser.password && !activeUser.resetToken)) return;
+    const safeUser = { ...activeUser };
+    delete safeUser.password;
+    delete safeUser.resetToken;
+    delete safeUser.confirmationCode;
+    setActiveUser(safeUser);
+  }, [activeUser, setActiveUser]);
 
   useEffect(() => {
     if (navigator.onLine) {
@@ -241,42 +255,40 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [activeUser, syncRevision, setProducts, setSalesHistory, setCustomers, setExpenses, setShopSettings]);
+  }, [
+    activeUser,
+    syncRevision,
+    setProducts,
+    setSalesHistory,
+    setCustomers,
+    setExpenses,
+    setShopSettings,
+    setSuppliers,
+    setPurchaseOrders,
+    setShiftLogs,
+  ]);
 
   const handleRegisterAccount = (newUser) => {
-    const record = { ...newUser, resetToken: '' };
-    setAuthUsers((prev) => [...prev, record]);
+    const record = {
+      id: newUser.id,
+      name: newUser.name,
+      email: newUser.email,
+      role: newUser.role,
+      emailConfirmed: newUser.emailConfirmed,
+    };
+    setAuthUsers((prev) => [...prev.filter((user) => user.email !== record.email), record]);
     setPendingConfirmEmail(record.email);
     return record;
   };
 
-  const handleConfirmEmail = (targetEmail, code, confirmedByServer = false) => {
+  const handleConfirmEmail = (targetEmail) => {
     const cleanEmail = String(targetEmail || '').trim().toLowerCase();
-    const cleanCode = String(code || '').trim();
-
-    // Backend confirmation may not use the local demo code; trust server success.
-    if (confirmedByServer) {
-      let found = false;
-      setAuthUsers((prev) =>
-        prev.map((u) => {
-          if (u.email.toLowerCase() !== cleanEmail) return u;
-          found = true;
-          return { ...u, emailConfirmed: true, confirmationCode: u.confirmationCode || cleanCode };
-        })
-      );
-      if (pendingConfirmEmail.toLowerCase() === cleanEmail) {
-        setPendingConfirmEmail('');
-      }
-      return true;
-    }
-
-    const matched = authUsers.find(
-      (u) => u.email.toLowerCase() === cleanEmail && normalizeCode(u.confirmationCode) === cleanCode
-    );
-    if (!matched) return false;
-
     setAuthUsers((prev) =>
-      prev.map((u) => (u.id === matched.id ? { ...u, emailConfirmed: true } : u))
+      prev.map((user) => (
+        user.email.toLowerCase() === cleanEmail
+          ? { ...user, emailConfirmed: true }
+          : user
+      ))
     );
     if (pendingConfirmEmail.toLowerCase() === cleanEmail) {
       setPendingConfirmEmail('');
@@ -284,35 +296,10 @@ export default function App() {
     return true;
   };
 
-  const handleRequestPasswordReset = (targetEmail) => {
-    const token = String(Math.floor(100000 + Math.random() * 900000));
-    setAuthUsers((prev) =>
-      prev.map((u) =>
-        u.email.toLowerCase() === targetEmail.toLowerCase() ? { ...u, resetToken: token } : u
-      )
-    );
-    return token;
-  };
-
-  const handleResetPassword = (targetEmail, token, newPassword) => {
-    const matched = authUsers.find(
-      (u) => u.email.toLowerCase() === targetEmail.toLowerCase() && u.resetToken === token
-    );
-    if (!matched) return false;
-
-    setAuthUsers((prev) =>
-      prev.map((u) =>
-        u.id === matched.id ? { ...u, password: newPassword, resetToken: '' } : u
-      )
-    );
-    return true;
-  };
-
   if (!activeUser) {
     return (
       <AuthView
         shopName={shopSettings.shopName}
-        users={authUsers}
         pendingConfirmationEmail={pendingConfirmEmail}
         onLoginSuccess={(user) => {
           setAuthUsers((prev) => {
@@ -325,14 +312,18 @@ export default function App() {
                   : entry
               ));
             }
-            return [...prev, { ...user, emailConfirmed: true, resetToken: '' }];
+            return [...prev, {
+              id: user.id,
+              name: user.name,
+              email: user.email,
+              role: user.role,
+              emailConfirmed: true,
+            }];
           });
           setActiveUser(user);
         }}
         onRegisterAccount={handleRegisterAccount}
         onConfirmEmail={handleConfirmEmail}
-        onRequestPasswordReset={handleRequestPasswordReset}
-        onResetPassword={handleResetPassword}
       />
     );
   }
@@ -783,7 +774,7 @@ export default function App() {
           lowStockCount={lowStockCount}
           currentStaff={currentStaff}
           backendOnline={backendOnline}
-          onLock={() => { setAuthToken(''); setActiveUser(null); }}
+          onLock={() => { setAuthToken('', null); setActiveUser(null); }}
         />
 
         {activePage === 'pos' && (
@@ -936,7 +927,7 @@ export default function App() {
             currentStaff={currentStaff}
             currency={shopSettings.currency}
             onAddStaff={(staff) => {
-              const localUser = { id: staff.id, name: staff.name, email: `${String(staff.name).toLowerCase().replace(/[^a-z0-9]+/g,'.')}@local.pos`, password: 'password123', role: staff.role, emailConfirmed: true, confirmationCode: '482910', resetToken: '' };
+              const localUser = { id: staff.id, name: staff.name, email: `${String(staff.name).toLowerCase().replace(/[^a-z0-9]+/g,'.')}@local.pos`, role: staff.role, emailConfirmed: true };
               setAuthUsers((prev) => [...prev, localUser]);
             }}
             onTogglePermission={(key) => setPermissions((prev) => ({ ...prev, [key]: !prev[key] }))}

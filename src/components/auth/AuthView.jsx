@@ -6,13 +6,10 @@ import './AuthView.css';
 
 export default function AuthView({
     shopName = 'DukaGlass',
-    users = [],
     pendingConfirmationEmail = '',
     onLoginSuccess,
     onRegisterAccount,
     onConfirmEmail,
-    onRequestPasswordReset,
-    onResetPassword,
 }) {
     // Modes: 'login' | 'register' | 'confirm' | 'forgot' | 'reset'
     const [mode, setMode] = useState('login');
@@ -39,7 +36,7 @@ export default function AuthView({
         try {
             const res = await authApi.login({ email: cleanEmail, password });
             if (res.access_token) {
-                setAuthToken(res.access_token);
+                setAuthToken(res.access_token, res.user?.auth_user_id, res.offline_token);
             }
             const userObj = res.user
                 ? {
@@ -49,9 +46,16 @@ export default function AuthView({
                     role: res.user.role,
                     emailConfirmed: res.user.email_confirmed,
                     token: res.access_token,
-                    password,
+                    ownerId: res.user.auth_user_id,
+                    offlineToken: res.offline_token,
                 }
-                : { name: cleanEmail.split('@')[0], email: cleanEmail, role: 'Admin', emailConfirmed: true, token: res.access_token, password };
+                : {
+                    name: cleanEmail.split('@')[0],
+                    email: cleanEmail,
+                    role: 'Admin',
+                    emailConfirmed: true,
+                    token: res.access_token,
+                };
 
             onLoginSuccess(userObj);
             return;
@@ -65,23 +69,7 @@ export default function AuthView({
                 return;
             }
 
-            // Local offline fallback
-            const matched = users.find(
-                (u) => u.email.toLowerCase() === cleanEmail && u.password === password
-            );
-            if (!matched) {
-                setStatus({ type: 'error', text: msg || 'Invalid email or password.' });
-                setSubmitting(false);
-                return;
-            }
-            if (!matched.emailConfirmed) {
-                setEmail(matched.email);
-                setMode('confirm');
-                setStatus({ type: 'info', text: 'Please confirm your email address before signing in.' });
-                setSubmitting(false);
-                return;
-            }
-            onLoginSuccess(matched);
+            setStatus({ type: 'error', text: msg || 'Invalid email or password.' });
         } finally {
             setSubmitting(false);
         }
@@ -109,10 +97,8 @@ export default function AuthView({
                 id: res.user?.id || Date.now(),
                 name: res.user?.full_name || name.trim(),
                 email: cleanEmail,
-                password,
                 role: res.user?.role || 'Admin',
                 emailConfirmed: Boolean(res.user?.email_confirmed),
-                confirmationCode: '482910',
             });
             setEmail(cleanEmail);
             setMode('confirm');
@@ -145,7 +131,7 @@ export default function AuthView({
                 type: 'signup',
             });
             if (res.access_token) {
-                setAuthToken(res.access_token);
+                setAuthToken(res.access_token, res.user?.auth_user_id, res.offline_token);
             }
             onConfirmEmail(targetEmail, otpCode.trim(), true);
             setOtpCode('');
