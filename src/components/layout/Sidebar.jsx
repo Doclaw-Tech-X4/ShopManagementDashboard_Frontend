@@ -9,6 +9,7 @@ import {
     Lock,
     Store,
     UserCog,
+    Smartphone,
 } from 'lucide-react';
 import logo from './logo.png';
 
@@ -19,6 +20,7 @@ const NAV_ITEMS = [
     { id: 'sales', label: 'Sales History', icon: Receipt },
     { id: 'customers', label: 'Customers', icon: Users },
     { id: 'suppliers', label: 'Suppliers & POs', icon: Store },
+    { id: 'mobile', label: 'Mobile Scanner', icon: Smartphone },
     { id: 'staff', label: 'Staff & Shifts', icon: Lock, adminOnly: true },
     { id: 'reports', label: 'Reports & P&L', icon: BarChart3, adminOnly: true },
     { id: 'settings', label: 'Settings', icon: Settings, adminOnly: true },

@@ -138,6 +138,15 @@ export function getAuthToken() {
     return authToken;
 }
 
+export function clearOfflineMutations(ownerId = authOwnerId) {
+    if (!ownerId || typeof window === 'undefined') return;
+    try {
+        window.localStorage.removeItem(queueKey(ownerId));
+    } catch {
+        // ignore storage errors
+    }
+}
+
 async function request(path, { method = 'GET', body = null, headers = {}, token = authToken } = {}) {
     const finalHeaders = { ...headers };
 
@@ -205,6 +214,15 @@ async function request(path, { method = 'GET', body = null, headers = {}, token 
         : await response.text();
 
     if (!response.ok) {
+        if (
+            response.status === 401 &&
+            token &&
+            !isAuthRequest &&
+            typeof window !== 'undefined'
+        ) {
+            // Session expired, revoked, or logged out on another view.
+            window.dispatchEvent(new CustomEvent('shopmanagement-session-expired'));
+        }
         const detail =
             typeof data === 'object' && data !== null
                 ? data.detail || data.message || JSON.stringify(data)
@@ -221,7 +239,9 @@ export const runtimeApi = {
 
 // --- Auth & Email Verification ---
 export const authApi = {
-    desktopSession: () => request('/api/auth/desktop-session', { method: 'POST' }),
+    localStatus: () => request('/api/auth/local-status'),
+    localSetup: (payload) => request('/api/auth/local-setup', { method: 'POST', body: payload }),
+    desktopSession: (payload) => request('/api/auth/desktop-session', { method: 'POST', body: payload }),
     register: (payload) => request('/api/auth/register', { method: 'POST', body: payload }),
     login: (payload) => request('/api/auth/login', { method: 'POST', body: payload }),
     confirmEmail: (payload) => request('/api/auth/confirm-email', { method: 'POST', body: payload }),
@@ -305,4 +325,33 @@ export const reportsApi = {
 export const settingsApi = {
     getSettings: () => request('/api/settings'),
     updateSettings: (payload) => request('/api/settings', { method: 'PUT', body: payload }),
+};
+
+// --- Paystack & M-Pesa STK Push ---
+export const paymentsApi = {
+    getConfig: () => request('/api/payments/config'),
+    initializePaystack: (payload) =>
+        request('/api/payments/paystack/initialize', { method: 'POST', body: payload }),
+    verifyPaystack: (reference) =>
+        request('/api/payments/paystack/verify', { method: 'POST', body: { reference } }),
+    initiateMpesaStk: (payload) =>
+        request('/api/payments/mpesa/stk', { method: 'POST', body: payload }),
+    lookup: (reference) =>
+        request(`/api/payments/lookup?reference=${encodeURIComponent(reference)}`),
+    listEvents: ({ reference = '', status = '', limit = 50 } = {}) => {
+        const params = new URLSearchParams({ limit: String(limit) });
+        if (reference) params.set('reference', reference);
+        if (status) params.set('status', status);
+        return request(`/api/payments/events?${params.toString()}`);
+    },
+    attachSale: (reference, saleId) =>
+        request('/api/payments/attach-sale', { method: 'POST', body: { reference, sale_id: saleId } }),
+};
+
+// --- Mobile Phone Barcode Scanner ---
+export const mobileScannerApi = {
+    getPairing: () => request('/api/mobile/pairing'),
+    regeneratePairing: () => request('/api/mobile/pairing', { method: 'POST' }),
+    pollScans: (since = 0) => request(`/api/mobile/scans?since=${encodeURIComponent(since)}`),
+    revokeDevice: (deviceId) => request(`/api/mobile/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }),
 };

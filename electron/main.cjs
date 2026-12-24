@@ -6,6 +6,9 @@ const net = require('net');
 const { spawn } = require('child_process');
 
 const DEFAULT_PORT = 8765;
+const DEFAULT_LAN_PORT = 8767;
+// Allow the logo launch animation's ambient sound and scan chimes to play without a click.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 let backendProcess = null;
 let backendPort = DEFAULT_PORT;
 let backendLogStream = null;
@@ -133,7 +136,10 @@ async function startBackend() {
 
   const preferredPort = getBackendPort();
   backendPort = await chooseBackendPort(preferredPort);
+  const preferredLanPort = Number(process.env.SHOPMANAGEMENT_LAN_PORT) || DEFAULT_LAN_PORT;
+  const lanPort = await chooseBackendPort(preferredLanPort);
   process.env.SHOPMANAGEMENT_PORT = String(backendPort);
+  process.env.SHOPMANAGEMENT_LAN_PORT = String(lanPort);
   process.env.SHOPMANAGEMENT_API_BASE = `http://127.0.0.1:${backendPort}`;
   const userDataDir = app.getPath('userData');
   const dbPath = path.join(userDataDir, 'shopmanagement_local.db');

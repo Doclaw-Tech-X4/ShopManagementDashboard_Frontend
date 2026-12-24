@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { MailCheck, KeyRound, LogIn, ArrowLeft } from 'lucide-react';
 import AmbientBackground from '../layout/AmbientBackground';
 import logo from '../layout/logo.png';
@@ -11,17 +11,41 @@ export default function AuthView({
     onLoginSuccess,
     onRegisterAccount,
     onConfirmEmail,
+    sessionNotice = '',
 }) {
-    // Modes: 'login' | 'register' | 'confirm' | 'forgot' | 'reset'
+    // Modes: 'login' | 'setup' | 'register' | 'confirm' | 'forgot' | 'reset'
     const [mode, setMode] = useState('login');
     const [email, setEmail] = useState('');
     const [name, setName] = useState('');
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
+    const [pin, setPin] = useState('');
     const [otpCode, setOtpCode] = useState('');
     const [resetToken, setResetToken] = useState('');
-    const [status, setStatus] = useState(null);
+    const [status, setStatus] = useState(sessionNotice ? { type: 'info', text: sessionNotice } : null);
     const [submitting, setSubmitting] = useState(false);
+    const [localStatus, setLocalStatus] = useState(null);
+
+    useEffect(() => {
+        if (sessionNotice) {
+            setStatus({ type: 'info', text: sessionNotice });
+        }
+    }, [sessionNotice]);
+
+    useEffect(() => {
+        if (!isDesktopApp()) return;
+        let active = true;
+        authApi.localStatus()
+            .then((info) => {
+                if (!active) return;
+                setLocalStatus(info);
+                if (info?.desktop && !info?.hasLocalAccount && !info?.supabaseAuth) {
+                    setMode('setup');
+                }
+            })
+            .catch(() => {});
+        return () => { active = false; };
+    }, []);
 
     const switchMode = (nextMode) => {
         setMode(nextMode);
@@ -49,6 +73,7 @@ export default function AuthView({
                     token: res.access_token,
                     ownerId: res.user.auth_user_id,
                     offlineToken: res.offline_token,
+                    loggedInAt: Date.now(),
                 }
                 : {
                     name: cleanEmail.split('@')[0],
@@ -56,6 +81,7 @@ export default function AuthView({
                     role: 'Admin',
                     emailConfirmed: true,
                     token: res.access_token,
+                    loggedInAt: Date.now(),
                 };
 
             onLoginSuccess(userObj);
@@ -70,31 +96,76 @@ export default function AuthView({
                 return;
             }
 
-            // Desktop local-first fallback: if Supabase is unreachable, sign in
-            // against the local SQLite backend on this device.
+            // Desktop local-first fallback: verify credentials against the local
+            // SQLite backend so offline sessions still require the owner's password.
             if (isDesktopApp()) {
                 try {
-                    const local = await authApi.desktopSession();
+                    const local = await authApi.desktopSession({ email: cleanEmail, password });
                     if (local?.access_token) {
-                        setAuthToken(local.access_token, 'local-desktop-owner', local.offline_token || local.access_token);
+                        const ownerId = local.user?.auth_user_id || 'local-desktop-owner';
+                        setAuthToken(local.access_token, ownerId, local.offline_token || local.access_token);
                         onLoginSuccess({
-                            id: 'local-desktop-owner',
-                            name: cleanEmail.split('@')[0] || 'Shop Admin',
-                            email: cleanEmail,
-                            role: 'Admin',
+                            id: local.user?.id || 'local-desktop-owner',
+                            name: local.user?.full_name || cleanEmail.split('@')[0] || 'Shop Admin',
+                            email: local.user?.email || cleanEmail,
+                            role: local.user?.role || 'Admin',
                             emailConfirmed: true,
+                            pinHash: local.user?.pin_hash || '',
                             token: local.access_token,
-                            ownerId: 'local-desktop-owner',
+                            ownerId,
                             offlineToken: local.offline_token || local.access_token,
+                            loggedInAt: Date.now(),
                         });
                         return;
                     }
-                } catch {
-                    // fall through to show the original sign-in error
+                } catch (localErr) {
+                    const localMsg = localErr?.message || '';
+                    if (localMsg.toLowerCase().includes('too many')) {
+                        setStatus({ type: 'error', text: localMsg });
+                        return;
+                    }
                 }
             }
 
             setStatus({ type: 'error', text: msg || 'Invalid email or password.' });
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const handleLocalSetup = async (e) => {
+        e.preventDefault();
+        const cleanEmail = email.trim().toLowerCase();
+        if (!name.trim() || !cleanEmail || password.length < 8) {
+            setStatus({ type: 'error', text: 'Enter your name, email, and a password of at least 8 characters.' });
+            return;
+        }
+        setSubmitting(true);
+        setStatus(null);
+        try {
+            const res = await authApi.localSetup({
+                full_name: name.trim(),
+                email: cleanEmail,
+                password,
+                pin: pin || undefined,
+            });
+            if (res.access_token) {
+                setAuthToken(res.access_token, res.user?.auth_user_id, res.offline_token);
+            }
+            onLoginSuccess({
+                id: res.user?.id,
+                name: res.user?.full_name || name.trim(),
+                email: res.user?.email || cleanEmail,
+                role: res.user?.role || 'Admin',
+                emailConfirmed: true,
+                pinHash: res.user?.pin_hash || '',
+                token: res.access_token,
+                ownerId: res.user?.auth_user_id,
+                offlineToken: res.offline_token,
+                loggedInAt: Date.now(),
+            });
+        } catch (err) {
+            setStatus({ type: 'error', text: err?.message || 'Could not create the local owner account.' });
         } finally {
             setSubmitting(false);
         }
@@ -242,6 +313,7 @@ export default function AuthView({
                         <h2>{shopName}</h2>
                         <p style={{ color: 'var(--text-muted)', fontSize: '0.84rem' }}>
                             {mode === 'login' && 'Sign in to manage your shop'}
+                            {mode === 'setup' && 'One-time setup for this device'}
                             {mode === 'register' && 'Create a staff/owner account'}
                             {mode === 'confirm' && 'Confirm your email address'}
                             {mode === 'forgot' && 'Request a password reset'}
@@ -249,31 +321,60 @@ export default function AuthView({
                         </p>
                     </div>
 
-                    <div className="auth-tabs">
-                        <button
-                            type="button"
-                            className={`auth-tab-btn ${mode === 'login' || mode === 'register' ? 'active' : ''}`}
-                            onClick={() => switchMode('login')}
-                        >
-                            Sign In
-                        </button>
-                        <button
-                            type="button"
-                            className={`auth-tab-btn ${mode === 'confirm' ? 'active' : ''}`}
-                            onClick={() => switchMode('confirm')}
-                        >
-                            Verify Email
-                        </button>
-                        <button
-                            type="button"
-                            className={`auth-tab-btn ${mode === 'forgot' || mode === 'reset' ? 'active' : ''}`}
-                            onClick={() => switchMode('forgot')}
-                        >
-                            Reset Pass
-                        </button>
-                    </div>
+                    {mode !== 'setup' && (
+                        <div className="auth-tabs">
+                            <button
+                                type="button"
+                                className={`auth-tab-btn ${mode === 'login' || mode === 'register' ? 'active' : ''}`}
+                                onClick={() => switchMode('login')}
+                            >
+                                Sign In
+                            </button>
+                            <button
+                                type="button"
+                                className={`auth-tab-btn ${mode === 'confirm' ? 'active' : ''}`}
+                                onClick={() => switchMode('confirm')}
+                            >
+                                Verify Email
+                            </button>
+                            <button
+                                type="button"
+                                className={`auth-tab-btn ${mode === 'forgot' || mode === 'reset' ? 'active' : ''}`}
+                                onClick={() => switchMode('forgot')}
+                            >
+                                Reset Pass
+                            </button>
+                        </div>
+                    )}
 
                     {status && <div className={`auth-alert ${status.type}`}>{status.text}</div>}
+
+                    {mode === 'setup' && (
+                        <form onSubmit={handleLocalSetup} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <div className="auth-alert info" style={{ margin: 0 }}>
+                                Create the owner account for this computer. Your data stays on this device and you will sign in again after 24 hours.
+                            </div>
+                            <div className="auth-field">
+                                <label className="auth-label">Your Full Name</label>
+                                <input type="text" className="auth-input" required placeholder="Shop Owner" value={name} onChange={(e) => setName(e.target.value)} />
+                            </div>
+                            <div className="auth-field">
+                                <label className="auth-label">Email Address</label>
+                                <input type="email" className="auth-input" required placeholder="admin@shop.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+                            </div>
+                            <div className="auth-field">
+                                <label className="auth-label">Password (min 8 characters)</label>
+                                <input type="password" className="auth-input" required minLength={8} placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
+                            </div>
+                            <div className="auth-field">
+                                <label className="auth-label">Admin Quick-Switch PIN (4 digits, optional)</label>
+                                <input type="password" inputMode="numeric" className="auth-input" maxLength={8} placeholder="Default 1234" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
+                            </div>
+                            <button type="submit" disabled={submitting} className="checkout-btn">
+                                {submitting ? 'Creating Account...' : 'Create Owner Account'}
+                            </button>
+                        </form>
+                    )}
 
                     {mode === 'login' && (
                         <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>

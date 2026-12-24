@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import { playScanSuccessSound } from '../../utils/soundUtils';
 import './ScannerModal.css';
 
 const READER_ELEMENT_ID = 'duka-qr-reader';
@@ -90,6 +91,7 @@ export default function ScannerModal({
         const currentProducts = latestRef.current.products;
 
         setManualCode(code);
+        playScanSuccessSound();
 
         if (activeMode === 'inventory') {
             const existing = findProduct(code, currentProducts);

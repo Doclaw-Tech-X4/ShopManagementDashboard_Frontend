@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import logo from './logo.png';
+import { playLaunchSound, stopLaunchSound } from '../../utils/soundUtils';
 import './LaunchSplash.css';
 
 function extractPalette(img) {
@@ -53,6 +54,7 @@ export default function LaunchSplash({ shopName = 'Doclawtech POS' }) {
     const finish = () => {
         if (finishedRef.current) return;
         finishedRef.current = true;
+        stopLaunchSound();
         setPhase('leave');
         window.setTimeout(() => setPhase('gone'), 620);
     };
@@ -62,8 +64,12 @@ export default function LaunchSplash({ shopName = 'Doclawtech POS' }) {
         img.onload = () => setPalette(extractPalette(img));
         img.src = logo;
 
-        const holdTimer = window.setTimeout(finish, 2350);
-        return () => window.clearTimeout(holdTimer);
+        playLaunchSound();
+        const holdTimer = window.setTimeout(finish, 4800);
+        return () => {
+            window.clearTimeout(holdTimer);
+            stopLaunchSound();
+        };
     }, []);
 
     if (phase === 'gone') return null;

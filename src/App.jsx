@@ -26,6 +26,7 @@ import {
   isDesktopApp,
   customersApi,
   inventoryApi,
+  mobileScannerApi,
   posApi,
   reportsApi,
   salesApi,
@@ -38,6 +39,8 @@ import {
 import { generateReportCsv } from './utils/csvReportGenerator';
 import { getPaymentOptions } from './utils/paymentUtils';
 import { hashPin } from './utils/pinUtils';
+import { playScanSuccessSound } from './utils/soundUtils';
+import MobileScannerView from './components/mobile/MobileScannerView';
 
 function normalizeCode(raw) {
   return String(raw || '').trim();
@@ -86,6 +89,92 @@ export default function App() {
   const [backendOnline, setBackendOnline] = useState(false);
   const [syncRevision, setSyncRevision] = useState(0);
   const [staffPinOpen, setStaffPinOpen] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState('');
+  const [mobilePairing, setMobilePairing] = useState(null);
+  const [mobileScanMode, setMobileScanMode] = useState('sell');
+  const [mobileScansCursor, setMobileScansCursor] = useState(0);
+
+  useEffect(() => {
+    if (!activeUser) return;
+    const loggedInAt = Number(activeUser.loggedInAt || 0);
+    const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
+    if (loggedInAt && Date.now() - loggedInAt > TWENTY_FOUR_HOURS) {
+      setAuthToken('', null);
+      setActiveUser(null);
+      setSessionNotice('Your 24-hour session has expired. Please sign in again.');
+    }
+  }, [activeUser, setActiveUser]);
+
+  useEffect(() => {
+    const handleExpired = () => {
+      setAuthToken('', null);
+      setActiveUser(null);
+      setSessionNotice('Your session has expired or was revoked. Please sign in again.');
+    };
+    window.addEventListener('shopmanagement-session-expired', handleExpired);
+    return () => window.removeEventListener('shopmanagement-session-expired', handleExpired);
+  }, [setActiveUser]);
+
+  useEffect(() => {
+    if (activePage !== 'mobile' || !isDesktopApp() || !activeUser) return;
+    let active = true;
+
+    async function fetchPairing() {
+      try {
+        const res = await mobileScannerApi.getPairing();
+        if (active && res) setMobilePairing(res);
+      } catch {
+        // ignore
+      }
+    }
+    fetchPairing();
+
+    const interval = setInterval(async () => {
+      try {
+        const res = await mobileScannerApi.pollScans(mobileScansCursor);
+        if (!active || !res) return;
+        const scans = Array.isArray(res.scans) ? res.scans : [];
+        if (res.cursor) setMobileScansCursor(res.cursor);
+        for (const scan of scans) {
+          if (scan?.code) {
+            playScanSuccessSound();
+            if (mobileScanMode === 'inventory') {
+              handleScanForInventory(scan.code);
+            } else {
+              handleScanForSale(scan.code);
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }, 1500);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [activePage, mobileScansCursor, mobileScanMode, activeUser]);
+
+  const handleGenerateMobilePairing = async () => {
+    try {
+      const res = await mobileScannerApi.regeneratePairing();
+      if (res) setMobilePairing(res);
+    } catch (err) {
+      window.alert(err?.message || 'Could not generate mobile pairing code.');
+    }
+  };
+
+  const handleRevokeMobileDevice = async (deviceId) => {
+    try {
+      const res = await mobileScannerApi.revokeDevice(deviceId);
+      if (res?.devices && mobilePairing) {
+        setMobilePairing((prev) => (prev ? { ...prev, devices: res.devices } : prev));
+      }
+    } catch (err) {
+      window.alert(err?.message || 'Could not revoke device.');
+    }
+  };
 
   useEffect(() => {
     if (activeUser?.token) {
@@ -339,6 +428,7 @@ export default function App() {
         <AuthView
         shopName={shopSettings.shopName}
         pendingConfirmationEmail={pendingConfirmEmail}
+        sessionNotice={sessionNotice}
         onLoginSuccess={(user) => {
           setAuthUsers((prev) => {
             const cleanEmail = String(user.email || '').toLowerCase();
@@ -427,6 +517,7 @@ export default function App() {
   const handleScanForInventory = (rawCode) => {
     const code = normalizeCode(rawCode);
     if (!code) return;
+    playScanSuccessSound();
     const existing = findProductByCode(code);
     setScannerOpen(false);
     setScannerMode('inventory');
@@ -445,6 +536,7 @@ export default function App() {
   const handleScanForSale = (rawCode, preMatchedProduct = null) => {
     const code = normalizeCode(rawCode);
     if (!code) return;
+    playScanSuccessSound();
 
     const matched = preMatchedProduct || findProductByCode(code);
     if (matched) {
@@ -962,6 +1054,23 @@ export default function App() {
               setScannedNewSku('');
               setScanNotice('');
             }}
+          />
+        )}
+
+        {activePage === 'mobile' && (
+          <MobileScannerView
+            pairingInfo={mobilePairing}
+            onGeneratePairing={handleGenerateMobilePairing}
+            onPollScans={async (since) => await mobileScannerApi.pollScans(since)}
+            onRemoteScan={(code) => handleScanForSale(code)}
+            onManualScan={(code) => {
+              if (mobileScanMode === 'inventory') handleScanForInventory(code);
+              else handleScanForSale(code);
+            }}
+            onRevokeDevice={handleRevokeMobileDevice}
+            scanMode={mobileScanMode}
+            onScanModeChange={setMobileScanMode}
+            currency={shopSettings.currency}
           />
         )}
 
