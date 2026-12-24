@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Shield, Clock, UserPlus } from 'lucide-react';
+import { Shield, Clock, UserPlus, KeyRound } from 'lucide-react';
+import { DEFAULT_ADMIN_PIN } from '../../utils/pinUtils';
 
 export default function StaffView({
     staffAccounts,
@@ -8,6 +9,7 @@ export default function StaffView({
     currentStaff,
     currency,
     onAddStaff,
+    onSetStaffPin,
     onTogglePermission,
     onOpenShift,
     onCloseShift,
@@ -15,6 +17,8 @@ export default function StaffView({
     const [name, setName] = useState('');
     const [role, setRole] = useState('Cashier');
     const [pin, setPin] = useState('');
+    const [editingPinFor, setEditingPinFor] = useState(null);
+    const [newPin, setNewPin] = useState('');
     const [openingCash, setOpeningCash] = useState('2000');
     const [closingCash, setClosingCash] = useState('');
 
@@ -41,13 +45,59 @@ export default function StaffView({
                 {/* Staff & Add Account */}
                 <div className="glass-panel" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                     <h3>Staff Accounts</h3>
+                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                        Staff can switch accounts from the sidebar using their PIN. Admin default PIN: <strong>{DEFAULT_ADMIN_PIN}</strong> (change below).
+                    </p>
                     {staffAccounts.map((s) => (
-                        <div key={s.id} className="cart-item">
-                            <div>
-                                <strong>{s.name}</strong>
-                                <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>PIN: ••••</p>
+                        <div key={s.id} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <div className="cart-item">
+                                <div>
+                                    <strong>{s.name}</strong>
+                                    <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                                        {s.pinHash ? 'PIN: •••• (set)' : 'PIN not set yet'}
+                                    </p>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <span className="product-tag">{s.role}</span>
+                                    <button
+                                        type="button"
+                                        className="icon-pill-btn"
+                                        title="Set or change staff PIN"
+                                        onClick={() => {
+                                            setEditingPinFor(editingPinFor === s.id ? null : s.id);
+                                            setNewPin('');
+                                        }}
+                                    >
+                                        <KeyRound size={13} /> PIN
+                                    </button>
+                                </div>
                             </div>
-                            <span className="product-tag">{s.role}</span>
+                            {editingPinFor === s.id && (
+                                <form
+                                    onSubmit={(e) => {
+                                        e.preventDefault();
+                                        if (newPin.length < 4) return;
+                                        onSetStaffPin?.(s.id, newPin);
+                                        setEditingPinFor(null);
+                                        setNewPin('');
+                                    }}
+                                    style={{ display: 'flex', gap: '8px', paddingLeft: '10px' }}
+                                >
+                                    <input
+                                        type="password"
+                                        inputMode="numeric"
+                                        maxLength={8}
+                                        required
+                                        placeholder="New 4–8 digit PIN"
+                                        value={newPin}
+                                        onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                                        style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', flex: 1 }}
+                                    />
+                                    <button type="submit" className="checkout-btn" style={{ width: 'auto', padding: '8px 14px', fontSize: '0.82rem' }}>
+                                        Save PIN
+                                    </button>
+                                </form>
+                            )}
                         </div>
                     ))}
 

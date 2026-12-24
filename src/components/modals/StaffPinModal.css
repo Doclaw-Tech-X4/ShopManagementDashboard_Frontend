@@ -1,0 +1,119 @@
+.staff-pin-card {
+    width: 100%;
+    max-width: 440px;
+    max-height: 92vh;
+    overflow-y: auto;
+    padding: 22px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: var(--radius-xl);
+    box-shadow: 0 24px 54px -12px rgba(15, 23, 42, 0.24);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    animation: staff-pin-pop 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes staff-pin-pop {
+    from { opacity: 0; transform: translateY(10px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.staff-pin-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    display: grid;
+    place-items: center;
+    color: var(--primary);
+    background: var(--primary-soft);
+}
+
+.staff-pin-section-label {
+    font-size: 0.76rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.staff-pin-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+
+.staff-pin-option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 13px;
+    border: 1.5px solid var(--glass-border);
+    background: #f8fafc;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.staff-pin-option:hover {
+    border-color: #93c5fd;
+    background: #eff6ff;
+}
+
+.staff-pin-option.selected {
+    border-color: var(--primary);
+    background: #eff6ff;
+    box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.staff-pin-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-size: 0.9rem;
+    color: #fff;
+    background: linear-gradient(135deg, var(--primary), var(--accent-indigo));
+}
+
+.staff-pin-input {
+    width: 100%;
+    padding: 14px 16px;
+    border-radius: var(--radius-md);
+    border: 1.5px solid #cbd5e1;
+    background: #f8fafc;
+    font-size: 1.35rem;
+    font-weight: 800;
+    letter-spacing: 0.55em;
+    text-align: center;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.staff-pin-input:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 4px var(--primary-soft);
+    background: #fff;
+}
+
+.staff-pin-hint {
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-size: 0.78rem;
+}
+
+.staff-pin-error {
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 0.8rem;
+    font-weight: 600;
+}

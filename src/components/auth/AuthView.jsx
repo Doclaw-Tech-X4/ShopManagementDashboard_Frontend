@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Store, MailCheck, KeyRound, LogIn, ArrowLeft } from 'lucide-react';
+import { MailCheck, KeyRound, LogIn, ArrowLeft } from 'lucide-react';
 import AmbientBackground from '../layout/AmbientBackground';
+import logo from '../layout/logo.png';
 import { authApi, isDesktopApp, setAuthToken } from '../../services/api';
 import './AuthView.css';
 
@@ -67,6 +68,30 @@ export default function AuthView({
                 setStatus({ type: 'info', text: 'Please confirm your email address before signing in.' });
                 setSubmitting(false);
                 return;
+            }
+
+            // Desktop local-first fallback: if Supabase is unreachable, sign in
+            // against the local SQLite backend on this device.
+            if (isDesktopApp()) {
+                try {
+                    const local = await authApi.desktopSession();
+                    if (local?.access_token) {
+                        setAuthToken(local.access_token, 'local-desktop-owner', local.offline_token || local.access_token);
+                        onLoginSuccess({
+                            id: 'local-desktop-owner',
+                            name: cleanEmail.split('@')[0] || 'Shop Admin',
+                            email: cleanEmail,
+                            role: 'Admin',
+                            emailConfirmed: true,
+                            token: local.access_token,
+                            ownerId: 'local-desktop-owner',
+                            offlineToken: local.offline_token || local.access_token,
+                        });
+                        return;
+                    }
+                } catch {
+                    // fall through to show the original sign-in error
+                }
             }
 
             setStatus({ type: 'error', text: msg || 'Invalid email or password.' });
@@ -211,8 +236,8 @@ export default function AuthView({
             <div className="auth-shell">
                 <div className="auth-card">
                     <div className="auth-header">
-                        <div className="brand-badge" style={{ width: '46px', height: '46px' }}>
-                            <Store size={22} />
+                        <div className="brand-badge" style={{ width: '56px', height: '56px' }}>
+                            <img src={logo} alt={shopName} />
                         </div>
                         <h2>{shopName}</h2>
                         <p style={{ color: 'var(--text-muted)', fontSize: '0.84rem' }}>

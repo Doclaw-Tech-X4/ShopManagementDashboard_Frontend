@@ -1,3 +1,13 @@
+import { paymentDetailLines } from './paymentUtils';
+
+function esc(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
 export function buildReceiptPlainText(receipt, shopSettings = {}) {
     if (!receipt) return '';
 
@@ -21,12 +31,13 @@ export function buildReceiptPlainText(receipt, shopSettings = {}) {
         const qty = Number(item.qty || 0);
         const price = Number(item.price || 0);
         const discountPct = Number(item.itemDiscountPct || 0);
-        const rawTotal = qty * price;
-        const netTotal = rawTotal * (1 - discountPct / 100);
+        const netTotal = qty * price * (1 - discountPct / 100);
         const unit = item.unit || 'pcs';
         const desc = `${item.name} (${qty} ${unit} x ${price.toFixed(2)})`;
         return `${desc}\n  -> ${currency} ${netTotal.toFixed(2)}`;
     });
+
+    const paymentLines = paymentDetailLines(receipt).slice(1);
 
     const footerLines = [
         line,
@@ -36,6 +47,7 @@ export function buildReceiptPlainText(receipt, shopSettings = {}) {
             : '',
         `VAT (${Number(shopSettings.vatRate ?? 16)}%): ${currency} ${Number(receipt.tax || 0).toFixed(2)}`,
         `TOTAL:    ${currency} ${Number(receipt.total || 0).toFixed(2)}`,
+        ...(paymentLines.length > 0 ? [line, 'PAYMENT DETAILS', ...paymentLines] : []),
         line,
         shopSettings.receiptFooter || 'Thank you for shopping with us!',
     ].filter(Boolean);
@@ -58,18 +70,30 @@ export function printReceipt(receipt, shopSettings = {}, paperWidth = '80mm') {
             const net = qty * price * (1 - discountPct / 100);
             return `
         <div class="row">
-          <span>${item.name}<br/><small>${qty} ${item.unit || 'pcs'} x ${price.toFixed(2)}</small></span>
+          <span>${esc(item.name)}<br/><small>${qty} ${esc(item.unit || 'pcs')} x ${price.toFixed(2)}${discountPct > 0 ? ` (-${discountPct}%)` : ''}</small></span>
           <span>${currency} ${net.toFixed(2)}</span>
         </div>
       `;
         })
         .join('');
 
+    const paymentLines = paymentDetailLines(receipt).slice(1);
+    const paymentHtml = paymentLines.length > 0
+        ? `<div class="div"></div><div class="section">PAYMENT DETAILS</div>${paymentLines
+            .map((line) => {
+                const split = line.indexOf(': ');
+                const label = split > -1 ? line.slice(0, split) : line;
+                const value = split > -1 ? line.slice(split + 2) : '';
+                return `<div class="row small-row"><span>${esc(label)}</span><span>${esc(value)}</span></div>`;
+            })
+            .join('')}`
+        : '';
+
     const html = `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>${receipt.receiptNo || 'Receipt'}</title>
+  <title>${esc(receipt.receiptNo || 'Receipt')}</title>
   <style>
     @page { size: ${widthCss} auto; margin: 2mm; }
     body {
@@ -84,20 +108,22 @@ export function printReceipt(receipt, shopSettings = {}, paperWidth = '80mm') {
     .bold { font-weight: 700; }
     .div { border-top: 1px dashed #000; margin: 6px 0; }
     .row { display: flex; justify-content: space-between; gap: 6px; margin: 3px 0; }
+    .small-row { font-size: 10px; }
+    .section { font-weight: 700; text-align: center; margin-bottom: 4px; }
     small { font-size: 10px; }
   </style>
 </head>
 <body>
   <div class="center">
-    <div class="bold">${shopSettings.shopName || 'DukaGlass POS'}</div>
-    ${shopSettings.location ? `<div>${shopSettings.location}</div>` : ''}
-    ${shopSettings.kraPin ? `<div>PIN: ${shopSettings.kraPin}</div>` : ''}
+    <div class="bold">${esc(shopSettings.shopName || 'DukaGlass POS')}</div>
+    ${shopSettings.location ? `<div>${esc(shopSettings.location)}</div>` : ''}
+    ${shopSettings.kraPin ? `<div>PIN: ${esc(shopSettings.kraPin)}</div>` : ''}
   </div>
   <div class="div"></div>
-  <div>Receipt: ${receipt.receiptNo || ''}</div>
-  <div>Date: ${receipt.date || ''}</div>
-  <div>Customer: ${receipt.customerName || 'Walk-in Customer'}</div>
-  <div>Method: ${receipt.paymentMethod || 'Cash'}</div>
+  <div>Receipt: ${esc(receipt.receiptNo || '')}</div>
+  <div>Date: ${esc(receipt.date || '')}</div>
+  <div>Customer: ${esc(receipt.customerName || 'Walk-in Customer')}</div>
+  <div>Method: ${esc(receipt.paymentMethod || 'Cash')}</div>
   <div class="div"></div>
   ${itemsHtml}
   <div class="div"></div>
@@ -108,8 +134,9 @@ export function printReceipt(receipt, shopSettings = {}, paperWidth = '80mm') {
         }
   <div class="row"><span>VAT (${Number(shopSettings.vatRate ?? 16)}%)</span><span>${currency} ${Number(receipt.tax || 0).toFixed(2)}</span></div>
   <div class="row bold"><span>TOTAL</span><span>${currency} ${Number(receipt.total || 0).toFixed(2)}</span></div>
+  ${paymentHtml}
   <div class="div"></div>
-  <div class="center">${shopSettings.receiptFooter || 'Thank you for shopping with us!'}</div>
+  <div class="center">${esc(shopSettings.receiptFooter || 'Thank you for shopping with us!')}</div>
 </body>
 </html>`;
 

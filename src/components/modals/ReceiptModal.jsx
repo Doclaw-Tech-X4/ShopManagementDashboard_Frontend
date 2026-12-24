@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Download, Printer, X } from 'lucide-react';
 import { downloadReceiptFile, printReceipt } from '../../utils/receiptPrint';
+import { paymentDetailLines } from '../../utils/paymentUtils';
 
 export default function ReceiptModal({ receipt, shopSettings = {}, onClose }) {
     const [paperSize, setPaperSize] = useState('80mm'); // '80mm' | '58mm'
@@ -9,6 +10,7 @@ export default function ReceiptModal({ receipt, shopSettings = {}, onClose }) {
 
     const currency = shopSettings.currency || 'KES';
     const items = Array.isArray(receipt.items) ? receipt.items : [];
+    const extraPaymentLines = paymentDetailLines(receipt).slice(1);
 
     return (
         <div className="modal-backdrop" onClick={onClose}>
@@ -134,6 +136,24 @@ export default function ReceiptModal({ receipt, shopSettings = {}, onClose }) {
                                 {currency} {Number(receipt.total || 0).toFixed(2)}
                             </span>
                         </div>
+
+                        {extraPaymentLines.length > 0 && (
+                            <>
+                                <div className="receipt-divider" />
+                                <div className="receipt-center" style={{ fontWeight: 700, fontSize: '0.76rem', marginBottom: '6px' }}>
+                                    PAYMENT DETAILS
+                                </div>
+                                {extraPaymentLines.map((line, idx) => {
+                                    const split = line.indexOf(': ');
+                                    return (
+                                        <div key={idx} className="receipt-row" style={{ fontSize: '0.74rem' }}>
+                                            <span>{split > -1 ? line.slice(0, split) : line}</span>
+                                            <strong>{split > -1 ? line.slice(split + 2) : ''}</strong>
+                                        </div>
+                                    );
+                                })}
+                            </>
+                        )}
 
                         <div className="receipt-divider" />
 

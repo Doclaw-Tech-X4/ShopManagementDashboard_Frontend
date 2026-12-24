@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import ProductCatalog from './ProductCatalog';
 import CartPanel from './CartPanel';
+import AddProductModal from '../inventory/AddProductModal';
 
 export default function PosWorkspace({
     products,
@@ -19,6 +20,10 @@ export default function PosWorkspace({
     onHoldOrder,
     onResumeOrder,
     onOpenScanner,
+    onAddProduct,
+    scannedNewSku = '',
+    scanNotice = '',
+    onClearScannedNewSku,
     paymentMethod,
     onSelectPaymentMethod,
     onCheckout,
@@ -26,8 +31,18 @@ export default function PosWorkspace({
 }) {
     const [search, setSearch] = useState('');
     const [selectedCategory, setSelectedCategory] = useState('All');
+    const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+
+    useEffect(() => {
+        if (scannedNewSku) setIsAddModalOpen(true);
+    }, [scannedNewSku]);
 
     const categories = ['All', ...new Set(products.map((p) => p.category))];
+
+    const closeAddModal = () => {
+        setIsAddModalOpen(false);
+        if (onClearScannedNewSku) onClearScannedNewSku();
+    };
 
     return (
         <main className="pos-workspace">
@@ -40,6 +55,11 @@ export default function PosWorkspace({
                 onSelectCategory={setSelectedCategory}
                 onAddToCart={onAddToCart}
                 onOpenScanner={onOpenScanner}
+                onOpenAddProduct={() => {
+                    if (onClearScannedNewSku) onClearScannedNewSku();
+                    setIsAddModalOpen(true);
+                }}
+                scanNotice={scanNotice}
                 currency={shopSettings.currency}
             />
 
@@ -60,8 +80,18 @@ export default function PosWorkspace({
                 paymentMethod={paymentMethod}
                 onSelectPaymentMethod={onSelectPaymentMethod}
                 onCheckout={onCheckout}
+                shopSettings={shopSettings}
+            />
+
+            <AddProductModal
+                isOpen={isAddModalOpen}
+                initialSku={scannedNewSku}
                 currency={shopSettings.currency}
-                vatRate={shopSettings.vatRate}
+                onClose={closeAddModal}
+                onSave={(newProduct) => {
+                    if (onAddProduct) onAddProduct(newProduct);
+                    closeAddModal();
+                }}
             />
         </main>
     );

@@ -221,6 +221,7 @@ export const runtimeApi = {
 
 // --- Auth & Email Verification ---
 export const authApi = {
+    desktopSession: () => request('/api/auth/desktop-session', { method: 'POST' }),
     register: (payload) => request('/api/auth/register', { method: 'POST', body: payload }),
     login: (payload) => request('/api/auth/login', { method: 'POST', body: payload }),
     confirmEmail: (payload) => request('/api/auth/confirm-email', { method: 'POST', body: payload }),

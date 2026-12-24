@@ -5,6 +5,7 @@ import {
     filterByPeriod,
     generateBusinessAnalysisPDF,
 } from '../../utils/pdfReportGenerator';
+import { getPaymentOptions } from '../../utils/paymentUtils';
 
 export default function ReportsView({
     salesHistory = [],
@@ -36,10 +37,15 @@ export default function ReportsView({
     const totalExpenses = filteredExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
     const netProfit = grossProfit - totalExpenses;
 
-    const paymentTotals = ['M-Pesa', 'Cash', 'Card'].map((method) => ({
+    const paymentMethods = Array.from(new Set([
+        ...getPaymentOptions(shopSettings).map((o) => o.label),
+        ...filteredSales.map((s) => s.paymentMethod || 'Cash'),
+    ])).filter(Boolean);
+
+    const paymentTotals = paymentMethods.map((method) => ({
         method,
         amount: filteredSales
-            .filter((s) => s.paymentMethod === method)
+            .filter((s) => String(s.paymentMethod) === String(method))
             .reduce((sum, s) => sum + (Number(s.total) || 0), 0),
     }));
 
@@ -178,7 +184,16 @@ export default function ReportsView({
                         type="button"
                         className="icon-pill-btn"
                         style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: '6px' }}
-                        onClick={onExportCSV}
+                        onClick={() => onExportCSV?.({
+                            period,
+                            customStart,
+                            customEnd,
+                            salesHistory,
+                            expenses,
+                            products,
+                            shopSettings,
+                            generatedBy: currentStaff?.name || 'Staff',
+                        })}
                     >
                         <Download size={16} />
                         <span>CSV</span>

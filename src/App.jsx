@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import useLocalStorageState from './hooks/useLocalStorageState';
 import {
+  DEFAULT_PAYMENT_OPTIONS,
   STAFF_ACCOUNTS,
   INITIAL_SHOP_SETTINGS,
 } from './data/initialData';
 import AmbientBackground from './components/layout/AmbientBackground';
+import LaunchSplash from './components/layout/LaunchSplash';
 import Sidebar from './components/layout/Sidebar';
 import AuthView from './components/auth/AuthView';
+import StaffPinModal from './components/modals/StaffPinModal';
 import PosWorkspace from './components/pos/PosWorkspace';
 import OverviewView from './components/overview/OverviewView';
 import InventoryView from './components/inventory/InventoryView';
@@ -19,6 +22,8 @@ import ScannerModal from './components/modals/ScannerModal';
 import StaffView from './components/staff/StaffView';
 import SuppliersView from './components/suppliers/SuppliersView';
 import {
+  authApi,
+  isDesktopApp,
   customersApi,
   inventoryApi,
   posApi,
@@ -30,6 +35,9 @@ import {
   suppliersApi,
   syncOfflineMutations,
 } from './services/api';
+import { generateReportCsv } from './utils/csvReportGenerator';
+import { getPaymentOptions } from './utils/paymentUtils';
+import { hashPin } from './utils/pinUtils';
 
 function normalizeCode(raw) {
   return String(raw || '').trim();
@@ -77,6 +85,7 @@ export default function App() {
   const [scanNotice, setScanNotice] = useState('');
   const [backendOnline, setBackendOnline] = useState(false);
   const [syncRevision, setSyncRevision] = useState(0);
+  const [staffPinOpen, setStaffPinOpen] = useState(false);
 
   useEffect(() => {
     if (activeUser?.token) {
@@ -121,6 +130,16 @@ export default function App() {
 
     async function hydrateFromBackend() {
       try {
+        if (!activeUser.token && isDesktopApp()) {
+          try {
+            const local = await authApi.desktopSession();
+            if (local?.access_token) {
+              setAuthToken(local.access_token, 'local-desktop-owner', local.offline_token || local.access_token);
+            }
+          } catch {
+            // Backend may not be reachable yet; hydration results will mark it offline.
+          }
+        }
         const [prods, sales, custs, exps, cfg, sups, posRes, shiftsRes] = await Promise.allSettled([
           inventoryApi.listProducts(),
           salesApi.listSales(),
@@ -175,6 +194,9 @@ export default function App() {
               total: Number(s.total),
               profit: Number(s.profit),
               paymentMethod: s.payment_method,
+              cashTendered: s.cash_tendered == null ? null : Number(s.cash_tendered),
+              changeDue: s.change_due == null ? null : Number(s.change_due),
+              paymentDetails: s.payment_details || null,
               status: s.status,
             }))
           );
@@ -211,7 +233,21 @@ export default function App() {
             currency: cfg.value.currency || prev.currency,
             vatRate: Number(cfg.value.vat_rate ?? prev.vatRate),
             receiptFooter: cfg.value.receipt_footer || prev.receiptFooter,
+            paymentOptions: Array.isArray(cfg.value.payment_options) && cfg.value.payment_options.length > 0
+              ? cfg.value.payment_options
+              : (Array.isArray(prev.paymentOptions) ? prev.paymentOptions : DEFAULT_PAYMENT_OPTIONS),
           }));
+          if (Array.isArray(cfg.value.payment_options) && cfg.value.payment_options.length > 0) {
+            const enabled = cfg.value.payment_options.filter((o) => o.enabled !== false);
+            if (enabled.length > 0) {
+              setPaymentMethod((prev) =>
+                enabled.some((o) => o.label === prev) ? prev : enabled[0].label
+              );
+            }
+          }
+        } else if (Array.isArray(getPaymentOptions(shopSettings)) && !getPaymentOptions(shopSettings).some((o) => o.label === paymentMethod)) {
+          const enabled = getPaymentOptions(shopSettings);
+          if (enabled.length > 0) setPaymentMethod(enabled[0].label);
         }
 
         if (sups.status === 'fulfilled' && Array.isArray(sups.value)) {
@@ -298,7 +334,9 @@ export default function App() {
 
   if (!activeUser) {
     return (
-      <AuthView
+      <>
+        <LaunchSplash shopName={shopSettings.shopName} />
+        <AuthView
         shopName={shopSettings.shopName}
         pendingConfirmationEmail={pendingConfirmEmail}
         onLoginSuccess={(user) => {
@@ -324,11 +362,36 @@ export default function App() {
         }}
         onRegisterAccount={handleRegisterAccount}
         onConfirmEmail={handleConfirmEmail}
-      />
+        />
+      </>
     );
   }
 
   const currentStaff = activeUser || STAFF_ACCOUNTS[0];
+  const isAdminSession = String(currentStaff.role || 'Admin').toLowerCase() === 'admin';
+
+  const staffAccounts = useMemo(() => {
+    const list = Array.isArray(authUsers) ? [...authUsers] : [];
+    const activeEmail = String(activeUser?.email || '').toLowerCase();
+    const activeIndex = activeEmail ? list.findIndex((u) => String(u.email || '').toLowerCase() === activeEmail) : -1;
+    const activeRecord = {
+      id: activeUser?.id || STAFF_ACCOUNTS[0].id,
+      name: activeUser?.name || STAFF_ACCOUNTS[0].name,
+      email: activeUser?.email || STAFF_ACCOUNTS[0].email,
+      role: activeUser?.role || 'Admin',
+      pinHash: activeUser?.pinHash || '',
+    };
+    if (activeIndex >= 0) {
+      list[activeIndex] = { ...list[activeIndex], ...activeRecord, pinHash: list[activeIndex].pinHash || activeRecord.pinHash };
+    } else {
+      list.unshift(activeRecord);
+    }
+    return list.map((u) => ({
+      ...u,
+      role: u.role || 'Cashier',
+      pinHash: u.pinHash || '',
+    }));
+  }, [authUsers, activeUser]);
 
   const findProductByCode = (rawCode) => {
     const needle = normalizeCode(rawCode).toLowerCase();
@@ -391,19 +454,14 @@ export default function App() {
       return;
     }
 
-    const addNew = window.confirm(
-      `Barcode/QR "${code}" is not in inventory. Open Add to Inventory with "${code}" pre-filled?`
-    );
-    if (addNew) {
-      setScannerOpen(false);
-      setScannerMode('inventory');
-      setActivePage('inventory');
-      setScannedNewSku('');
-      requestAnimationFrame(() => {
-        setScannedNewSku(code);
-      });
-      setScanNotice(`Barcode "${code}" picked. Auto-filled into Add Product.`);
-    }
+    // Unknown barcode from POS opens the exact same Add Product modal used by InventoryView,
+    // keeping the cashier right on the POS terminal.
+    setScannerOpen(false);
+    setScannedNewSku('');
+    requestAnimationFrame(() => {
+      setScannedNewSku(code);
+    });
+    setScanNotice(`Barcode "${code}" is not in inventory yet. Complete Add Product below to save it.`);
   };
 
   const updateQty = (id, delta) => {
@@ -454,7 +512,17 @@ export default function App() {
     setHeldOrders((prev) => prev.filter((o) => o.id !== order.id));
   };
 
-  const handleCheckout = async ({ lineItems, discountAmount, subtotal, tax, total }) => {
+  const handleCheckout = async ({
+    lineItems,
+    discountAmount,
+    subtotal,
+    tax,
+    total,
+    paymentMethod: chosenMethod,
+    cashTendered,
+    changeDue,
+    paymentDetails,
+  }) => {
     if (cart.length === 0) return;
 
     const totalCost = (lineItems || cart).reduce(
@@ -476,7 +544,10 @@ export default function App() {
       tax,
       total,
       profit: subtotal - totalCost,
-      paymentMethod,
+      paymentMethod: chosenMethod || paymentMethod,
+      cashTendered: cashTendered ?? null,
+      changeDue: changeDue ?? null,
+      paymentDetails: paymentDetails || null,
       status: 'Completed',
     };
 
@@ -514,7 +585,10 @@ export default function App() {
       const createdSale = await posApi.checkout({
         customer_id: linkedCustomer?.id ?? null,
         discount_pct: Number(discountPercent || 0),
-        payment_method: paymentMethod,
+        payment_method: saleRecord.paymentMethod,
+        cash_tendered: cashTendered ?? null,
+        change_due: changeDue ?? null,
+        payment_details: paymentDetails || null,
         items: (lineItems || cart).map((item) => ({
           product_id: item.id,
           qty: Number(item.qty),
@@ -524,10 +598,19 @@ export default function App() {
       });
       setBackendOnline(true);
       if (createdSale?.receipt_no) {
-        setReceiptData((prev) => (prev ? { ...prev, receiptNo: createdSale.receipt_no } : prev));
+        const reconciled = {
+          receiptNo: createdSale.receipt_no,
+          customerId: createdSale.customer_id ?? saleRecord.customerId,
+          status: createdSale.status || saleRecord.status,
+          paymentMethod: createdSale.payment_method || saleRecord.paymentMethod,
+          cashTendered: createdSale.cash_tendered == null ? saleRecord.cashTendered : Number(createdSale.cash_tendered),
+          changeDue: createdSale.change_due == null ? saleRecord.changeDue : Number(createdSale.change_due),
+          paymentDetails: createdSale.payment_details || saleRecord.paymentDetails,
+        };
+        setReceiptData((prev) => (prev ? { ...prev, ...reconciled } : prev));
         setSalesHistory((prev) =>
           prev.map((s) =>
-            s.receiptNo === saleRecord.receiptNo ? { ...s, receiptNo: createdSale.receipt_no, customerId: createdSale.customer_id ?? s.customerId, status: createdSale.status || s.status } : s
+            s.receiptNo === saleRecord.receiptNo ? { ...s, ...reconciled } : s
           )
         );
       }
@@ -733,6 +816,7 @@ export default function App() {
         currency: nextSettings.currency,
         vat_rate: Number(nextSettings.vatRate ?? 0),
         receipt_footer: nextSettings.receiptFooter || '',
+        payment_options: Array.isArray(nextSettings.paymentOptions) ? nextSettings.paymentOptions : undefined,
       });
       setBackendOnline(true);
     } catch {
@@ -740,19 +824,53 @@ export default function App() {
     }
   };
 
-  const handleExportCSV = () => {
-    const headers = ['Receipt No,Date,Customer,Payment Method,Subtotal,Tax,Total,Gross Profit,Status'];
-    const rows = salesHistory.map((s) => {
-      const cells = [s.receiptNo, s.date, s.customerName, s.paymentMethod, s.subtotal, s.tax, s.total, s.profit, s.status || 'Completed'];
-      return cells.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
+  const handleExportCSV = (reportParams = {}) => {
+    generateReportCsv({
+      period: 'all',
+      customStart: '',
+      customEnd: '',
+      salesHistory,
+      expenses,
+      products,
+      shopSettings,
+      generatedBy: currentStaff?.name || 'Staff',
+      ...reportParams,
     });
-    const blob = new Blob([headers.concat(rows).join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `sales-report-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  };
+
+  const handleSwitchStaff = (staff) => {
+    // Keep admin's backend token and owner storage key while changing the active staff identity.
+    const preservedOwnerId = activeUser?.ownerId || activeUser?.auth_user_id || activeUser?.email || 'local-desktop-owner';
+    setActiveUser({
+      ...activeUser,
+      ownerId: preservedOwnerId,
+      auth_user_id: activeUser?.auth_user_id || preservedOwnerId,
+      id: staff.id,
+      name: staff.name,
+      email: staff.email,
+      role: staff.role || 'Cashier',
+      pinHash: staff.pinHash || activeUser?.pinHash || '',
+    });
+    if (String(staff.role || 'Cashier').toLowerCase() !== 'admin' &&
+        ['reports', 'settings', 'staff'].includes(activePage)) {
+      setActivePage('pos');
+    }
+    setScanNotice(`Active staff switched to ${staff.name} (${staff.role || 'Cashier'}).`);
+  };
+
+  const handleSetStaffPin = (staffId, pin) => {
+    const pinHash = hashPin(pin);
+    setAuthUsers((prev) =>
+      prev.map((u) => (String(u.id) === String(staffId) ? { ...u, pinHash } : u))
+    );
+    if (String(activeUser?.id) === String(staffId)) {
+      setActiveUser((prev) => (prev ? { ...prev, pinHash } : prev));
+    }
+  };
+
+  const handleAddProductFromPos = (newProd) => {
+    handleAddProduct(newProd);
+    setScanNotice(`"${newProd.name}" saved to inventory. Tap its card to add it to the order.`);
   };
 
   const lowStockCount = products.filter((p) => p.stock <= p.minStock).length;
@@ -764,6 +882,7 @@ export default function App() {
 
   return (
     <>
+      <LaunchSplash shopName={shopSettings.shopName} />
       <AmbientBackground />
 
       <div className="app-shell">
@@ -774,6 +893,8 @@ export default function App() {
           lowStockCount={lowStockCount}
           currentStaff={currentStaff}
           backendOnline={backendOnline}
+          isAdmin={isAdminSession}
+          onSwitchStaff={() => setStaffPinOpen(true)}
           onLock={() => { setAuthToken('', null); setActiveUser(null); }}
         />
 
@@ -798,6 +919,13 @@ export default function App() {
               setScanNotice('');
               setScannerMode('sell');
               setScannerOpen(true);
+            }}
+            onAddProduct={handleAddProductFromPos}
+            scannedNewSku={scannedNewSku}
+            scanNotice={scanNotice}
+            onClearScannedNewSku={() => {
+              setScannedNewSku('');
+              setScanNotice('');
             }}
             paymentMethod={paymentMethod}
             onSelectPaymentMethod={setPaymentMethod}
@@ -921,15 +1049,23 @@ export default function App() {
 
         {activePage === 'staff' && (
           <StaffView
-            staffAccounts={authUsers.map((u) => ({ id: u.id, name: u.name, role: u.role, pin: '****' }))}
+            staffAccounts={staffAccounts.map((u) => ({ id: u.id, name: u.name, role: u.role, pinHash: u.pinHash }))}
             permissions={permissions}
             shiftLogs={shiftLogs}
             currentStaff={currentStaff}
             currency={shopSettings.currency}
             onAddStaff={(staff) => {
-              const localUser = { id: staff.id, name: staff.name, email: `${String(staff.name).toLowerCase().replace(/[^a-z0-9]+/g,'.')}@local.pos`, role: staff.role, emailConfirmed: true };
+              const localUser = {
+                id: staff.id,
+                name: staff.name,
+                email: `${String(staff.name).toLowerCase().replace(/[^a-z0-9]+/g,'.')}@local.pos`,
+                role: staff.role,
+                pinHash: hashPin(staff.pin),
+                emailConfirmed: true,
+              };
               setAuthUsers((prev) => [...prev, localUser]);
             }}
+            onSetStaffPin={handleSetStaffPin}
             onTogglePermission={(key) => setPermissions((prev) => ({ ...prev, [key]: !prev[key] }))}
             onOpenShift={async (staffName, openingCash) => {
               const tempId = `local-${Date.now()}`;
@@ -1013,6 +1149,14 @@ export default function App() {
         receipt={receiptData}
         shopSettings={shopSettings}
         onClose={() => setReceiptData(null)}
+      />
+
+      <StaffPinModal
+        isOpen={staffPinOpen}
+        staffAccounts={staffAccounts}
+        currentStaff={currentStaff}
+        onClose={() => setStaffPinOpen(false)}
+        onSwitchStaff={handleSwitchStaff}
       />
     </>
   );

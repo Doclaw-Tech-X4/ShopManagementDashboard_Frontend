@@ -1,4 +1,4 @@
-import { Search, ScanBarcode } from 'lucide-react';
+import { Search, ScanBarcode, Plus, CheckCircle2 } from 'lucide-react';
 
 export default function ProductCatalog({
     products,
@@ -9,6 +9,8 @@ export default function ProductCatalog({
     onSelectCategory,
     onAddToCart,
     onOpenScanner,
+    onOpenAddProduct,
+    scanNotice = '',
     currency,
 }) {
     const filteredProducts = products.filter((p) => {
@@ -34,24 +36,49 @@ export default function ProductCatalog({
                         onChange={(e) => onSearchChange(e.target.value)}
                     />
                 </div>
-                <button
-                    type="button"
-                    className="checkout-btn"
-                    style={{
-                        width: 'auto',
-                        padding: '10px 16px',
-                        fontSize: '0.86rem',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        whiteSpace: 'nowrap',
-                    }}
-                    onClick={onOpenScanner}
-                >
-                    <ScanBarcode size={17} />
-                    <span>Scan to Sell</span>
-                </button>
+                <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                    <button
+                        type="button"
+                        className="checkout-btn"
+                        style={{
+                            width: 'auto',
+                            padding: '10px 14px',
+                            fontSize: '0.86rem',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '7px',
+                            whiteSpace: 'nowrap',
+                        }}
+                        onClick={onOpenAddProduct}
+                    >
+                        <Plus size={17} />
+                        <span>Add Product</span>
+                    </button>
+                    <button
+                        type="button"
+                        className="secondary-btn"
+                        style={{
+                            padding: '10px 14px',
+                            fontSize: '0.86rem',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '7px',
+                            whiteSpace: 'nowrap',
+                        }}
+                        onClick={onOpenScanner}
+                    >
+                        <ScanBarcode size={17} />
+                        <span>Scan to Sell</span>
+                    </button>
+                </div>
             </div>
+
+            {scanNotice && (
+                <div className="pos-scan-notice">
+                    <CheckCircle2 size={16} />
+                    <span>{scanNotice}</span>
+                </div>
+            )}
 
             <div className="category-pills">
                 {categories.map((cat) => (

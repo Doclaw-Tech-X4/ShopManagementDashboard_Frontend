@@ -8,6 +8,7 @@ import {
     Settings,
     Lock,
     Store,
+    UserCog,
 } from 'lucide-react';
 import logo from './logo.png';
 
@@ -18,20 +19,24 @@ const NAV_ITEMS = [
     { id: 'sales', label: 'Sales History', icon: Receipt },
     { id: 'customers', label: 'Customers', icon: Users },
     { id: 'suppliers', label: 'Suppliers & POs', icon: Store },
-    { id: 'staff', label: 'Staff & Shifts', icon: Lock },
-    { id: 'reports', label: 'Reports & P&L', icon: BarChart3 },
-    { id: 'settings', label: 'Settings', icon: Settings },
+    { id: 'staff', label: 'Staff & Shifts', icon: Lock, adminOnly: true },
+    { id: 'reports', label: 'Reports & P&L', icon: BarChart3, adminOnly: true },
+    { id: 'settings', label: 'Settings', icon: Settings, adminOnly: true },
 ];
 
 export default function Sidebar({
-    shopName = 'Doclawtech Shop',
+    shopName = 'Doclawtech ENT',
     activePage,
     onSelectPage,
     lowStockCount = 0,
     currentStaff,
     backendOnline = false,
     onLock,
+    onSwitchStaff,
+    isAdmin = true,
 }) {
+    const visibleNav = NAV_ITEMS.filter((item) => isAdmin || !item.adminOnly);
+
     return (
         <aside className="glass-panel sidebar">
             <div>
@@ -50,7 +55,7 @@ export default function Sidebar({
                 </div>
 
                 <nav className="nav-links">
-                    {NAV_ITEMS.map((item) => {
+                    {visibleNav.map((item) => {
                         const Icon = item.icon;
                         const isActive = activePage === item.id;
                         return (
@@ -86,6 +91,19 @@ export default function Sidebar({
                     </div>
                 )}
 
+                {onSwitchStaff && (
+                    <button
+                        type="button"
+                        className="secondary-btn switch-staff-btn"
+                        style={{ display: 'inline-flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}
+                        onClick={onSwitchStaff}
+                        title="Switch active staff using their PIN"
+                    >
+                        <UserCog size={15} />
+                        <span>Switch Staff (PIN)</span>
+                    </button>
+                )}
+
                 <button
                     type="button"
                     className="secondary-btn"
@@ -93,7 +111,7 @@ export default function Sidebar({
                     onClick={onLock}
                 >
                     <Lock size={15} />
-                    <span>Lock / Sign Out <h6>{shopName}</h6></span>
+                    <span>Lock / Sign Out</span>
                 </button>
             </div>
         </aside>
